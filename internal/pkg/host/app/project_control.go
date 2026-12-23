@@ -253,7 +253,7 @@ func (t *ProjectControl) internalStop() error {
 		t.eventManager.Subscribe(guard)
 		defer t.eventManager.Unsubscribe(guard)
 
-		if err := guard.Wait(stopGuard(orchestrator, t.soloCtx.Config.Entrypoint.ContainerEntrypointPath)); err != nil {
+		if err := guard.Wait(stopGuard(orchestrator, t.soloCtx.Config.Entrypoint.ContainerEntrypointPath, t.soloCtx)); err != nil {
 			return fmt.Errorf("error waiting for services to complete workflows: %w", err)
 		}
 	}
@@ -318,7 +318,7 @@ func (t *ProjectControl) internalDestroy() error {
 		t.eventManager.Subscribe(guard)
 		defer t.eventManager.Unsubscribe(guard)
 
-		if err := guard.Wait(destroyGuard(orchestrator, t.soloCtx.Config.Entrypoint.ContainerEntrypointPath)); err != nil {
+		if err := guard.Wait(destroyGuard(orchestrator, t.soloCtx.Config.Entrypoint.ContainerEntrypointPath, t.soloCtx)); err != nil {
 			return fmt.Errorf("error waiting for services to complete workflows: %w", err)
 		}
 	}
