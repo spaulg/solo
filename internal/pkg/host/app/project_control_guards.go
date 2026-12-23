@@ -2,8 +2,10 @@ package app
 
 import (
 	"fmt"
+	"log/slog"
 
 	workflowcommon "github.com/spaulg/solo/internal/pkg/common/domain/wms"
+	"github.com/spaulg/solo/internal/pkg/host/app/context"
 	"github.com/spaulg/solo/internal/pkg/host/infra/container"
 )
 
@@ -59,8 +61,9 @@ func startGuard(
 func stopGuard(
 	orchestrator container.Orchestrator,
 	containerEntrypointPath string,
+	soloCtx *context.CliContext,
 ) func(container string, guardCallback func(name workflowcommon.WorkflowName) error) error {
-	return func(container string, _ func(_ workflowcommon.WorkflowName) error) error {
+	return func(container string, guardCallback func(_ workflowcommon.WorkflowName) error) error {
 		// Exec pre stop commands
 		preStopCommand := []string{
 			containerEntrypointPath,
@@ -72,6 +75,11 @@ func stopGuard(
 			return fmt.Errorf("error running compose: %w", err)
 		}
 
+		if err := guardCallback(workflowcommon.PreStopContainer); err != nil {
+			soloCtx.Logger.Warn("Pre-stop workflow did not complete successfully, continuing",
+				slog.String("container", container), slog.Any("error", err))
+		}
+
 		return nil
 	}
 }
@@ -79,8 +87,9 @@ func stopGuard(
 func destroyGuard(
 	orchestrator container.Orchestrator,
 	containerEntrypointPath string,
+	soloCtx *context.CliContext,
 ) func(container string, guardCallback func(name workflowcommon.WorkflowName) error) error {
-	return func(container string, _ func(_ workflowcommon.WorkflowName) error) error {
+	return func(container string, guardCallback func(_ workflowcommon.WorkflowName) error) error {
 		// Exec pre destroy commands
 		preDestroyCommand := []string{
 			containerEntrypointPath,
@@ -90,6 +99,11 @@ func destroyGuard(
 
 		if err := orchestrator.StartCommand(container, preDestroyCommand); err != nil {
 			return fmt.Errorf("error running compose: %w", err)
+		}
+
+		if err := guardCallback(workflowcommon.PreDestroyContainer); err != nil {
+			soloCtx.Logger.Warn("Pre-destroy workflow did not complete successfully, continuing",
+				slog.String("container", container), slog.Any("error", err))
 		}
 
 		return nil
