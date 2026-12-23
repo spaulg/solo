@@ -17,6 +17,10 @@ func NewWorkflowLogSubCommand(soloCtx *context.CliContext) *cobra.Command {
 		Short:   "Workflow logs",
 		Long:    "Workflow logs",
 		Aliases: []string{"wflog"},
+		Annotations: map[string]string{
+			RequireConfigLoadSuccessAnnotation:  "true",
+			RequireProjectLoadSuccessAnnotation: "true",
+		},
 		RunE: soloCtx.ProtectWithLock(func(cmd *cobra.Command, args []string) error {
 			model, err := workflow_log.NewView(soloCtx)
 			if err != nil {

@@ -163,7 +163,7 @@ func (t *ArchitectureTestSuite) TestLayerDependencies() {
 				Package: t.moduleName + "/internal/pkg/common/domain.**",
 				ShouldOnlyDependsOn: &archgo_config.Dependencies{
 					Internal: []string{
-						t.moduleName + "/internal/pkg//common/domain.**",
+						t.moduleName + "/internal/pkg/common/domain.**",
 					},
 				},
 			},
