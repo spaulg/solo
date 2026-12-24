@@ -47,11 +47,14 @@ func (t Component) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case messages.ComponentSizeMsg:
 		t.width, t.height = m.Width, m.Height
+
+	case messages.HeadingChanged:
+		t.heading = m.Text
 	}
 
 	return t, nil
 }
 
 func (t Component) View() tea.View {
-	return tea.NewView(t.style.Width(t.width).Height(t.height).Render(t.heading))
+	return tea.NewView(t.style.Width(t.width).Height(t.height).MaxHeight(t.height).Render(t.heading))
 }

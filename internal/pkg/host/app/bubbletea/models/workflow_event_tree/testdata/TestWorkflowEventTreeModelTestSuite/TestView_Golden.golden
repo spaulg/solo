@@ -1,0 +1,20 @@
+├── first_pre_start_container           
+│   ├── early-1                         
+│   ├── [1;38;5;212mearly-2[m                         
+│   ├── early-3                         
+│   ├── early-4                         
+│   ├── early-5                         
+│   └── early-6                         
+└── pre_start_container                 
+    ├── late-1                          
+    ├── late-2                          
+    ├── late-3                          
+    ├── late-4                          
+    ├── late-5                          
+    └── late-6                          
+                                        
+                                        
+                                        
+                                        
+                                        
+                                        

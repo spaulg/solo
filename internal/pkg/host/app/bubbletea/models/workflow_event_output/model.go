@@ -3,7 +3,6 @@ package workflow_event_output
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,7 +22,8 @@ const containerStepMapFile = "container_step_map.meta.json"
 const stepMetaFileSuffix = ".meta.json"
 const combinedOutputFileSuffix = ".out"
 
-const headerHeight = 1
+// headerHeight includes the blank line below the header
+const headerHeight = 2
 
 type Model struct {
 	activeModel *layout.ActiveModel
@@ -42,6 +42,9 @@ type Model struct {
 	err       error
 
 	viewport viewport.Model
+
+	// live is nil when showing only what has been recorded
+	live *liveOutput
 
 	keyMap KeyMap
 	styles Styles
@@ -79,11 +82,12 @@ func NewModel(
 	containerStepMapRepository domain.ContainerStepMapRepository,
 	workflowStepLogMetaRepository domain.WorkflowStepLogMetaRepository,
 	logReader domain.LogReader,
+	opts ...Option,
 ) Model {
 	vp := viewport.New()
 	vp.SoftWrap = true
 
-	return Model{
+	model := Model{
 		modelID:                       "workflow_event_output",
 		activeModel:                   activeModel,
 		auditLogsPath:                 auditLogsPath,
@@ -94,6 +98,12 @@ func NewModel(
 		keyMap:                        DefaultKeyMap(),
 		styles:                        DefaultStyles(),
 	}
+
+	for _, opt := range opts {
+		opt(&model)
+	}
+
+	return model
 }
 
 func (t Model) Init() tea.Cmd {
@@ -108,6 +118,7 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		t.width, t.height = m.Width, m.Height
 		t.viewport.SetWidth(t.width)
 		t.viewport.SetHeight(max(0, t.height-headerHeight))
+		t.followEnd()
 
 	case messages.ExecutionEventHighlighted, messages.ExecutionEventDeselected:
 		t.clear()
@@ -117,6 +128,11 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			executionEventName: m.ExecutionEventName,
 			workflowName:       m.WorkflowName,
 			containerName:      m.ContainerName,
+		}
+
+		if t.live != nil {
+			cmd = t.selectLive(sel)
+			break
 		}
 
 		t.selection = &sel
@@ -146,24 +162,42 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 
-		switch {
-		case key.Matches(m, t.keyMap.Escape):
-			cmd = func() tea.Msg {
-				return messages.WorkflowEventOutputUnfocused{}
-			}
+		cmd = t.handleKey(m)
 
-		case key.Matches(m, t.keyMap.Top):
-			t.viewport.GotoTop()
-
-		case key.Matches(m, t.keyMap.Bottom):
-			t.viewport.GotoBottom()
-
-		default:
-			t.viewport, cmd = t.viewport.Update(msg)
+	default:
+		if t.live != nil {
+			t.updateLive(msg)
 		}
 	}
 
 	return t, cmd
+}
+
+func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	var cmd tea.Cmd
+	offset := t.viewport.YOffset()
+
+	switch {
+	case key.Matches(msg, t.keyMap.Escape):
+		return func() tea.Msg {
+			return messages.WorkflowEventOutputUnfocused{}
+		}
+
+	case key.Matches(msg, t.keyMap.Top):
+		t.viewport.GotoTop()
+
+	case key.Matches(msg, t.keyMap.Bottom):
+		t.viewport.GotoBottom()
+
+	default:
+		t.viewport, cmd = t.viewport.Update(msg)
+	}
+
+	if t.live != nil && t.viewport.YOffset() != offset {
+		t.live.following = false
+	}
+
+	return cmd
 }
 
 func (t Model) View() tea.View {
@@ -314,6 +348,11 @@ func (t Model) renderStepHeader(stepID string, meta *domain.WorkflowStepLogMeta)
 		return t.styles.StepHeader.Render("$ step " + stepID)
 	}
 
+	return t.renderCommand(meta, fmt.Sprintf("exit: %d", meta.ExitCode))
+}
+
+// renderCommand renders a step's command, followed by its working directory and result.
+func (t Model) renderCommand(meta *domain.WorkflowStepLogMeta, result string) string {
 	parts := make([]string, 0, len(meta.Arguments)+1)
 	parts = append(parts, quoteArgument(meta.Command))
 
@@ -326,7 +365,7 @@ func (t Model) renderStepHeader(stepID string, meta *domain.WorkflowStepLogMeta)
 		commandStyle = t.styles.StepFailed
 	}
 
-	details := fmt.Sprintf("exit: %d", meta.ExitCode)
+	details := result
 	if meta.WorkingDirectory != "" {
 		details = "path: " + meta.WorkingDirectory + ", " + details
 	}
@@ -335,7 +374,7 @@ func (t Model) renderStepHeader(stepID string, meta *domain.WorkflowStepLogMeta)
 }
 
 func (t Model) readOutput(filePath string) (string, error) {
-	reader, err := t.logReader.NewReader(filePath)
+	output, err := t.readFile(filePath)
 	if err != nil {
 		// Output files are only written when a step produces output
 		if errors.Is(err, os.ErrNotExist) {
@@ -345,16 +384,7 @@ func (t Model) readOutput(filePath string) (string, error) {
 		return "", err
 	}
 
-	defer func() {
-		_ = reader.Close()
-	}()
-
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return "", err
-	}
-
-	output := strings.ReplaceAll(string(data), "\r\n", "\n")
+	output = strings.ReplaceAll(output, "\r\n", "\n")
 	output = strings.ReplaceAll(output, "\r", "\n")
 	output = strings.TrimSpace(output)
 

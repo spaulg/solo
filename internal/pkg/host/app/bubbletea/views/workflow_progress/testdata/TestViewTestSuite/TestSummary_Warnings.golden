@@ -1,0 +1,5 @@
+solo start: succeeded with warnings
+  ! php-1 failed (warning)
+      pre_stop_container: step `run A` failed with exit code 1
+  ! web-1 failed (warning)
+      pre_stop_container: timed out

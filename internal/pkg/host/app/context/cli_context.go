@@ -18,6 +18,7 @@ import (
 )
 
 const lockFileName = "locking_file"
+const executionNameFormat = "2006-01-02T15-04-05.999999999Z"
 
 type CliContext struct {
 	configReader ConfigReader
@@ -124,4 +125,24 @@ func (t *CliContext) TryLock() error {
 	}
 
 	return nil
+}
+
+// Unlock releases the lock taken by TryLock, so that other commands can run on
+// the project before this one exits. It does nothing if there is no lock.
+func (t *CliContext) Unlock() error {
+	if t.lockFile == nil {
+		return nil
+	}
+
+	if err := t.lockFile.Unlock(); err != nil {
+		return fmt.Errorf("failed to release lock: %w", err)
+	}
+
+	return nil
+}
+
+// ExecutionName identifies this run of the command. It is the name of the
+// directory its audit logs are recorded in.
+func (t *CliContext) ExecutionName() string {
+	return t.TriggerDateTime.Format(executionNameFormat)
 }

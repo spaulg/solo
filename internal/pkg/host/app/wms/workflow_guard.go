@@ -19,6 +19,7 @@ type WorkflowGuard struct {
 	logger                    *slog.Logger
 	config                    *domain2.Config
 	project                   domain2.Project
+	eventManager              events.Manager
 	channelLock               sync.Mutex
 	containers                []string
 	workflowContainerChannels map[workflowcommon.WorkflowName]map[string]chan int
@@ -29,6 +30,7 @@ func NewWorkflowGuard(
 	logger *slog.Logger,
 	config *domain2.Config,
 	project domain2.Project,
+	eventManager events.Manager,
 	workflows []workflowcommon.WorkflowName,
 	containers []string,
 ) *WorkflowGuard {
@@ -49,6 +51,7 @@ func NewWorkflowGuard(
 		logger:                    logger,
 		config:                    config,
 		project:                   project,
+		eventManager:              eventManager,
 		channelLock:               sync.Mutex{},
 		containers:                containers,
 		workflowContainerChannels: workflowContainerChannels,
@@ -152,6 +155,12 @@ func (t *WorkflowGuard) Wait(callback func(container string, guardCallback func(
 				select {
 				case <-timer.C:
 					t.logger.Error("Container failed to complete workflow before timeout", slog.String("container", container), slog.String("workflow", workflowName.String()))
+
+					t.eventManager.Publish(&wf.TimeoutEvent{
+						FullContainerName: container,
+						WorkflowName:      workflowName,
+					})
+
 					return errors.New("provisioning timer expired")
 
 				case <-t.workflowContainerChannels[workflowName][container]:

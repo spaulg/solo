@@ -5,6 +5,8 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+type Option func(model *Model)
+
 type Styles struct {
 	StepHeader lipgloss.Style
 	StepFailed lipgloss.Style

@@ -1,0 +1,5 @@
+solo start: failed
+  ✗ php-1 failed
+      pre_start_container: timed out during step `run A`
+  ✗ web-1 failed
+      first_pre_start_container: timed out

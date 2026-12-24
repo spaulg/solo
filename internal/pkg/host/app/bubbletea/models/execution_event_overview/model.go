@@ -11,6 +11,28 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 )
 
+// The tree is wider when live, to fit the state of each container
+const treeWidthPercentage = 20
+const liveTreeWidthPercentage = 35
+
+type Option func(options *options)
+
+type options struct {
+	treeWidth     int
+	treeOptions   []workflow_event_tree.Option
+	outputOptions []workflow_event_output.Option
+}
+
+// WithLive shows the given execution event while it is still running. The tree
+// takes focus, as there is no list of execution events to select from.
+func WithLive(executionEventName string) Option {
+	return func(options *options) {
+		options.treeWidth = liveTreeWidthPercentage
+		options.treeOptions = append(options.treeOptions, workflow_event_tree.WithLive(executionEventName))
+		options.outputOptions = append(options.outputOptions, workflow_event_output.WithLive())
+	}
+}
+
 type Model struct {
 	layoutManager *layout.Manager
 
@@ -27,12 +49,18 @@ func NewModel(
 	containerStepMapRepository domain.ContainerStepMapRepository,
 	workflowStepLogMetaRepository domain.WorkflowStepLogMetaRepository,
 	logReader domain.LogReader,
+	opts ...Option,
 ) Model {
+	options := options{treeWidth: treeWidthPercentage}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	return Model{
 		layoutManager: layout.NewLayoutManager(
 			layout.HorizontalLayoutDirection,
 			[]layout.Spec{
-				layout.NewPercentageLayoutSpec(20, lipgloss.NewStyle().Border(lipgloss.RoundedBorder())),
+				layout.NewPercentageLayoutSpec(options.treeWidth, lipgloss.NewStyle().Border(lipgloss.RoundedBorder())),
 				layout.NewFillLayoutSpec(lipgloss.NewStyle().Border(lipgloss.RoundedBorder())),
 			},
 		),
@@ -40,6 +68,7 @@ func NewModel(
 			activeModel,
 			auditLogsPath,
 			containerStepMapRepository,
+			options.treeOptions...,
 		),
 		workflowEventOutput: workflow_event_output.NewModel(
 			activeModel,
@@ -47,6 +76,7 @@ func NewModel(
 			containerStepMapRepository,
 			workflowStepLogMetaRepository,
 			logReader,
+			options.outputOptions...,
 		),
 	}
 }

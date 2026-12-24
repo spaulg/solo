@@ -50,7 +50,7 @@ func ProjectControlFactory(soloCtx *context.CliContext) (*ProjectControl, error)
 
 	grpcServerFactory := grpc.NewMutualTLSServerFactory(soloCtx.Logger, soloCtx.Project, certificateAuthority, workflowRunner)
 
-	workflowGuardFactory := wms.NewWorkflowGuardFactory(soloCtx.Logger, soloCtx.Config, soloCtx.Project)
+	workflowGuardFactory := wms.NewWorkflowGuardFactory(soloCtx.Logger, soloCtx.Config, soloCtx.Project, eventManager)
 
 	// Project control
 	projectControl := NewProjectControl(

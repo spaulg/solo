@@ -42,7 +42,7 @@ func NewAuditor(
 	outputDirectory := path.Join(
 		project.GetStateDirectoryRoot(),
 		auditLogsPath,
-		soloCtx.TriggerDateTime.Format("2006-01-02T15-04-05.999999999Z"),
+		soloCtx.ExecutionName(),
 	)
 
 	return &StateDirectoryAuditor{

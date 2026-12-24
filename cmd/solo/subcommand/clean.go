@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/spaulg/solo/internal/pkg/host/app"
+	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/views/workflow_progress"
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
 )
 
@@ -38,7 +39,14 @@ func NewCleanSubCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return projectControl.Clean(true)
+			var options []workflow_progress.Option
+			if cleanCmdYes {
+				options = append(options, workflow_progress.WithoutCleanupPause())
+			}
+
+			return showProgress(soloCtx, "solo clean", func(awaitCleanup func()) error {
+				return projectControl.Clean(true, awaitCleanup)
+			}, options...)
 		}),
 	}
 

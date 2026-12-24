@@ -39,7 +39,9 @@ func NewDestroySubCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return projectControl.Destroy()
+			return showProgress(soloCtx, "solo destroy", func(_ func()) error {
+				return projectControl.Destroy()
+			})
 		}),
 	}
 
