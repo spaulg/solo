@@ -1,6 +1,7 @@
 package workflow_event_output
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,4 +150,73 @@ func (t *WorkflowEventOutputModelTestSuite) TestClearsOnExecutionEventChange() {
 	model, _ = model.Update(messages.ExecutionEventHighlighted{ExecutionEvent: "other"})
 
 	t.Contains(ansi.Strip(model.View().Content), "Select a container workflow run to view its output")
+}
+
+func (t *WorkflowEventOutputModelTestSuite) TestScrolling() {
+	workflowPath := filepath.Join(t.auditLogsPath, executionEventName, workflowName)
+
+	var output strings.Builder
+	for i := 1; i <= 100; i++ {
+		_, _ = fmt.Fprintf(&output, "line %03d\n", i)
+	}
+	t.Require().NoError(os.WriteFile(filepath.Join(workflowPath, "STEP4.out"), []byte(output.String()), 0600))
+
+	model := t.selectContainer(t.newModel(), "nginx-1")
+
+	// Opens at the top
+	t.assertShows(model, "line 001", "line 100")
+
+	// Keys do nothing until the pane has focus
+	model, _ = model.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	t.assertShows(model, "line 001", "line 100")
+
+	model, _ = model.Update(messages.WorkflowEventOutputFocused{})
+
+	for _, step := range []struct {
+		key    tea.KeyPressMsg
+		shown  string
+		hidden string
+	}{
+		{tea.KeyPressMsg{Code: tea.KeyEnd}, "line 100", "line 001"},
+		{tea.KeyPressMsg{Code: tea.KeyHome}, "line 001", "line 100"},
+		{tea.KeyPressMsg{Code: 'G', Text: "G"}, "line 100", "line 001"},
+		{tea.KeyPressMsg{Code: 'g', Text: "g"}, "line 001", "line 100"},
+		{tea.KeyPressMsg{Code: tea.KeyPgDown}, "line 030", "line 001"},
+		{tea.KeyPressMsg{Code: tea.KeyPgUp}, "line 001", "line 030"},
+		{tea.KeyPressMsg{Code: tea.KeyDown}, "line 027", "line 040"},
+		{tea.KeyPressMsg{Code: tea.KeyUp}, "line 001", "line 028"},
+	} {
+		model, _ = model.Update(step.key)
+		t.assertShows(model, step.shown, step.hidden)
+	}
+}
+
+func (t *WorkflowEventOutputModelTestSuite) assertShows(model tea.Model, shown string, hidden string) {
+	view := ansi.Strip(model.View().Content)
+
+	t.Contains(view, shown)
+	t.NotContains(view, hidden)
+}
+
+func (t *WorkflowEventOutputModelTestSuite) TestPageDownShowsEveryLine() {
+	workflowPath := filepath.Join(t.auditLogsPath, executionEventName, workflowName)
+
+	var output strings.Builder
+	for i := 1; i <= 100; i++ {
+		_, _ = fmt.Fprintf(&output, "line %03d\n", i)
+	}
+	t.Require().NoError(os.WriteFile(filepath.Join(workflowPath, "STEP4.out"), []byte(output.String()), 0600))
+
+	model := t.selectContainer(t.newModel(), "nginx-1")
+	model, _ = model.Update(messages.WorkflowEventOutputFocused{})
+
+	var pages strings.Builder
+	for range 4 {
+		pages.WriteString(ansi.Strip(model.View().Content))
+		model, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	}
+
+	for i := 1; i <= 100; i++ {
+		t.Contains(pages.String(), fmt.Sprintf("line %03d", i))
+	}
 }

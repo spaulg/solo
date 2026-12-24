@@ -95,10 +95,14 @@ func (t *ProjectControl) Destroy() error {
 	})
 }
 
-func (t *ProjectControl) Clean(purgeStateDirectory bool) error {
+// Clean destroys the containers, then deletes state once awaitCleanup returns.
+// It is not called if destroying the containers fails.
+func (t *ProjectControl) Clean(purgeStateDirectory bool, awaitCleanup func()) error {
 	if err := t.internalDestroy(); err != nil {
 		return err
 	}
+
+	awaitCleanup()
 
 	return t.internalClean(purgeStateDirectory)
 }

@@ -1,0 +1,30 @@
+├── pre_stop_container                                      
+│   └── ! php-1 failed (timed out, warning)                 
+├── pre_start_container                                     
+│   ├── ● app-1 running                                     
+│   ├── ✓ db-1 succeeded                                    
+│   └── ✗ php-1 failed (exit 2)                             
+└── waiting                                                 
+    └── ○ web-1                                             
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            

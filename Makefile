@@ -24,7 +24,7 @@ SRC_DIR := $(ROOT_DIR)
 PREFIX ?= /usr/local
 BINDIR := $(PREFIX)/bin
 PKGDIR := ./internal/pkg
-TEST_FLAGS ?= $(PKGDIR)/...
+TEST_FLAGS ?= $(PKGDIR)/... ./cmd/...
 
 NATIVE_SERVICES := solo
 LINUX_SERVICES := solo-entrypoint

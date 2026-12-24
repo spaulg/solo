@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/exp/teatest/v2"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/layout"
@@ -27,6 +28,7 @@ type WorkflowEventTreeModelTestSuite struct {
 	suite.Suite
 
 	auditLogsPath string
+	activeModel   *layout.ActiveModel
 }
 
 func (t *WorkflowEventTreeModelTestSuite) SetupTest() {
@@ -51,8 +53,10 @@ func (t *WorkflowEventTreeModelTestSuite) SetupTest() {
 
 // newModel returns a loaded tree with its first row selected.
 func (t *WorkflowEventTreeModelTestSuite) newModel(width int, height int) tea.Model {
+	t.activeModel = layout.NewActiveModel()
+
 	var model tea.Model = NewModel(
-		layout.NewActiveModel(),
+		t.activeModel,
 		t.auditLogsPath,
 		repository.NewJSONFileRepository[domain.ContainerStepMap](),
 	)
@@ -147,4 +151,107 @@ func (t *WorkflowEventTreeModelTestSuite) TestView_ReturnsToTopForAnotherExecuti
 	model, _ = model.Update(cmd())
 
 	t.Contains(strings.Join(t.lines(model), "\n"), "early-1")
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestView_Golden() {
+	model, _ := t.press(t.newModel(40, 20), tea.KeyDown)
+
+	teatest.RequireEqualOutput(t.T(), []byte(model.View().Content))
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_LoadsWithoutSelecting() {
+	var model tea.Model = t.newEmptyModel()
+
+	model, cmd := model.Update(messages.ExecutionEventHighlighted{ExecutionEvent: executionEventName})
+	model, cmd = model.Update(cmd())
+
+	t.Nil(cmd)
+	t.Contains(strings.Join(t.lines(model), "\n"), "early-1")
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_ListsInDefinitionThenNameOrder() {
+	content := strings.Join(t.lines(t.newModel(40, 30)), "\n")
+
+	last := -1
+	for _, name := range []string{"first_pre_start_container", "early-1", "early-6", "─ pre_start_container", "late-1", "late-6"} {
+		position := strings.Index(content, name)
+		t.Greater(position, last, name)
+		last = position
+	}
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_SelectsFirstRow() {
+	var model tea.Model = t.newEmptyModel()
+
+	model, cmd := model.Update(messages.ExecutionEventHighlighted{ExecutionEvent: executionEventName})
+	model, _ = model.Update(cmd())
+	_, cmd = model.Update(messages.ExecutionEventSelected{ExecutionEvent: executionEventName})
+
+	t.Require().NotNil(cmd)
+	t.Equal(messages.WorkflowEventSelected{
+		ExecutionEventName: executionEventName,
+		WorkflowName:       "first_pre_start_container",
+		ContainerName:      "early-1",
+	}, cmd())
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_MovementKeys() {
+	model := t.newModel(40, 30)
+
+	for _, step := range []struct {
+		code     rune
+		expected string
+	}{
+		{tea.KeyUp, ""},
+		{tea.KeyDown, "early-2"},
+		{'j', "early-3"},
+		{'k', "early-2"},
+		{tea.KeyUp, "early-1"},
+	} {
+		var containerName string
+		model, containerName = t.press(model, step.code)
+
+		t.Equal(step.expected, containerName)
+	}
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_EnterFocusesOutput() {
+	_, cmd := t.newModel(40, 30).Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	t.Require().NotNil(cmd)
+	t.Equal(messages.WorkflowEventOutputFocused{}, cmd())
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_EscapeDeselects() {
+	model, cmd := t.newModel(40, 30).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	t.Require().NotNil(cmd)
+	t.Equal(messages.ExecutionEventDeselected{}, cmd())
+
+	// Nothing is left to navigate until an execution event is selected again
+	for _, code := range []rune{tea.KeyDown, tea.KeyUp, tea.KeyEnter} {
+		_, cmd = model.Update(tea.KeyPressMsg{Code: code})
+		t.Nil(cmd)
+	}
+}
+
+func (t *WorkflowEventTreeModelTestSuite) TestUpdate_IgnoresKeysWhenNotActive() {
+	model := t.newModel(40, 30)
+	t.activeModel.SetActiveModel("workflow_event_output")
+
+	_, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	t.Nil(cmd)
+
+	model, _ = model.Update(messages.WorkflowEventOutputUnfocused{})
+	_, containerName := t.press(model, tea.KeyDown)
+	t.Equal("early-2", containerName)
+}
+
+func (t *WorkflowEventTreeModelTestSuite) newEmptyModel() Model {
+	t.activeModel = layout.NewActiveModel()
+
+	model := NewModel(t.activeModel, t.auditLogsPath, repository.NewJSONFileRepository[domain.ContainerStepMap]())
+	updated, _ := model.Update(messages.ComponentSizeMsg{Width: 40, Height: 30})
+
+	return updated.(Model)
 }

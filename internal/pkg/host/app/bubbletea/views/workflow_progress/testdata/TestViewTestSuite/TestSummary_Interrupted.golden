@@ -1,0 +1,4 @@
+solo start: interrupted
+  ● php-1 did not finish
+      pre_start_container: still running
+  ○ web-1 did not report in

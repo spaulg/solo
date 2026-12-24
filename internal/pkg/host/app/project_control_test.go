@@ -1504,6 +1504,40 @@ func (t *ProjectControlTestSuite) TestRebuild_PublishesContainersAwaitedForDestr
 	t.mockOrchestrator.AssertExpectations(t.T())
 }
 
+func (t *ProjectControlTestSuite) TestClean_DeletesStateOnlyAfterCleanupIsPermitted() {
+	t.expectRunningProject([]string{"test_server"})
+	t.recordContainersAwaited()
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(runningStatus(), nil)
+	t.mockOrchestrator.On("ComposeDown", []string{"test_server"}).Return(nil)
+
+	stateDirectory := t.mockProject.GetStateDirectoryRoot()
+	calls := 0
+
+	t.NoError(t.newProjectControl().Clean(true, func() {
+		calls++
+
+		t.DirExists(stateDirectory)
+		t.mockOrchestrator.AssertCalled(t.T(), "ComposeDown", []string{"test_server"})
+	}))
+
+	t.Equal(1, calls)
+	t.NoDirExists(stateDirectory)
+}
+
+func (t *ProjectControlTestSuite) TestClean_DestroyFailsWithoutCleanup() {
+	t.expectRunningProject([]string{"test_server"})
+	t.recordContainersAwaited()
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(runningStatus(), nil)
+	t.mockOrchestrator.On("ComposeDown", []string{"test_server"}).Return(errors.New("mock compose down error"))
+
+	err := t.newProjectControl().Clean(true, func() {
+		t.Fail("cleanup must not be offered when destroying fails")
+	})
+
+	t.ErrorContains(err, "mock compose down error")
+	t.DirExists(t.mockProject.GetStateDirectoryRoot())
+}
+
 func (t *ProjectControlTestSuite) newProjectControl() *ProjectControl {
 	return NewProjectControl(
 		t.soloCtx,

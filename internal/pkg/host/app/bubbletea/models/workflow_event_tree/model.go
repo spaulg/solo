@@ -3,7 +3,7 @@ package workflow_event_tree
 import (
 	"maps"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -33,11 +33,18 @@ type Model struct {
 	executionEventName   string
 	workflowContainerMap map[wms.WorkflowName]map[string][]string
 
-	selectedWorkflowIndex  int
-	selectedContainerIndex int
+	// selected is nil when nothing is selected
+	selected *entry
+
+	// entryStates and waitingContainers are only used for a live execution event
+	entryStates       map[entry]entryState
+	waitingContainers []string
 
 	// scrollOffset is the number of lines hidden above the top of the pane
 	scrollOffset int
+	// overscroll is the number of further lines hidden to show rows below the
+	// last entry, which cannot be selected
+	overscroll int
 
 	keyMap KeyMap
 	styles Styles
@@ -54,6 +61,12 @@ func DefaultStyles() Styles {
 	return Styles{
 		Selected: lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212")),
 		Node:     lipgloss.NewStyle(),
+
+		Waiting:   lipgloss.NewStyle().Foreground(lipgloss.Color("245")),
+		Running:   lipgloss.NewStyle().Foreground(lipgloss.Color("39")),
+		Succeeded: lipgloss.NewStyle().Foreground(lipgloss.Color("42")),
+		Failed:    lipgloss.NewStyle().Foreground(lipgloss.Color("196")),
+		Warning:   lipgloss.NewStyle().Foreground(lipgloss.Color("214")),
 	}
 }
 
@@ -77,22 +90,39 @@ func DefaultKeyMap() KeyMap {
 	}
 }
 
+// WithLive shows the given execution event while it is still running, using
+// messages instead of recorded files. The tree has focus from the start, and Esc
+// does nothing because there is no list of execution events to return to.
+func WithLive(executionEventName string) Option {
+	return func(model *Model) {
+		model.executionEventName = executionEventName
+		model.keyMap.Escape.SetEnabled(false)
+		model.activeModel.SetActiveModel(model.modelID)
+	}
+}
+
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
 	containerStepMapRepository domain.ContainerStepMapRepository,
+	opts ...Option,
 ) Model {
-	return Model{
+	model := Model{
 		modelID:                    "workflow_event_tree",
 		activeModel:                activeModel,
 		auditLogsPath:              auditLogsPath,
 		containerStepMapRepository: containerStepMapRepository,
 		workflowContainerMap:       make(map[wms.WorkflowName]map[string][]string),
+		entryStates:                make(map[entry]entryState),
 		styles:                     DefaultStyles(),
 		keyMap:                     DefaultKeyMap(),
-		selectedWorkflowIndex:      -1,
-		selectedContainerIndex:     -1,
 	}
+
+	for _, opt := range opts {
+		opt(&model)
+	}
+
+	return model
 }
 
 func (t Model) Init() tea.Cmd {
@@ -121,11 +151,26 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		t.workflowContainerMap = m.workflowContainerMap
 		t.scrollOffset = 0
 
+		// The selection was made before this execution event finished loading
+		if t.selected != nil && t.selectedIndex() < 0 {
+			cmd = t.selectFirstRow()
+		}
+
 	case tea.KeyMsg:
 		// If we're not the active model, ignore key events
 		if t.activeModel.IsActive(t.modelID) {
 			cmd = t.handleKey(m)
 		}
+
+	case messages.WorkflowContainerUpdated:
+		cmd = t.updateEntry(m)
+
+	case messages.WaitingContainersChanged:
+		t.waitingContainers = slices.Sorted(slices.Values(m.ContainerNames))
+
+	default:
+		// Nothing shown has changed
+		return t, nil
 	}
 
 	t.scrollToSelection()
@@ -163,40 +208,106 @@ func (t Model) loadExecutionEvent(executionEvent string) tea.Cmd {
 	}
 }
 
-// selectFirstRow selects the first container of the first workflow, if there is one.
-func (t *Model) selectFirstRow() tea.Cmd {
-	t.selectedWorkflowIndex = -1
-	t.selectedContainerIndex = -1
+// updateEntry adds an entry or changes its state. The first entry to be added is
+// selected.
+func (t *Model) updateEntry(msg messages.WorkflowContainerUpdated) tea.Cmd {
+	workflowName := wms.WorkflowNameFromString(msg.WorkflowName)
+	if workflowName == wms.Undefined {
+		return nil
+	}
 
-	for workflowIndex, workflowName := range wms.WorkflowNames {
-		if len(t.workflowContainerMap[workflowName]) > 0 {
-			t.selectedWorkflowIndex = workflowIndex
-			t.selectedContainerIndex = 0
+	if _, ok := t.workflowContainerMap[workflowName]; !ok {
+		t.workflowContainerMap[workflowName] = make(map[string][]string)
+	}
 
-			return t.workflowEventSelectedCmd()
-		}
+	if _, ok := t.workflowContainerMap[workflowName][msg.ContainerName]; !ok {
+		t.workflowContainerMap[workflowName][msg.ContainerName] = nil
+	}
+
+	t.entryStates[entry{workflowName: workflowName, containerName: msg.ContainerName}] = entryState{
+		state:  msg.State,
+		detail: msg.Detail,
+	}
+
+	if t.selected == nil {
+		return t.selectFirstRow()
 	}
 
 	return nil
 }
 
+// entries lists the selectable rows in display order.
+func (t Model) entries() []entry {
+	var entries []entry
+
+	for _, workflowName := range wms.WorkflowNames {
+		for _, containerName := range slices.Sorted(maps.Keys(t.workflowContainerMap[workflowName])) {
+			entries = append(entries, entry{workflowName: workflowName, containerName: containerName})
+		}
+	}
+
+	return entries
+}
+
+// selectedIndex returns the position of the selection within entries, or -1.
+func (t Model) selectedIndex() int {
+	if t.selected == nil {
+		return -1
+	}
+
+	return slices.Index(t.entries(), *t.selected)
+}
+
+// selectFirstRow selects the first container of the first workflow, if there is one.
+func (t *Model) selectFirstRow() tea.Cmd {
+	t.selected = nil
+
+	return t.selectRow(0)
+}
+
+// selectRow selects the entry at the given position. It does nothing if there
+// is no such entry.
+func (t *Model) selectRow(index int) tea.Cmd {
+	entries := t.entries()
+	if index < 0 || index >= len(entries) {
+		return nil
+	}
+
+	t.selected = &entries[index]
+	t.overscroll = 0
+
+	return t.workflowEventSelectedCmd()
+}
+
 func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// If receiving an escape, deselect the execution event
 	if key.Matches(msg, t.keyMap.Escape) {
-		t.selectedWorkflowIndex = -1
-		t.selectedContainerIndex = -1
+		t.selected = nil
 
 		return func() tea.Msg {
 			return messages.ExecutionEventDeselected{}
 		}
 	}
 
-	// Nothing to navigate if the execution event has no workflows
-	if t.selectedWorkflowIndex < 0 || t.selectedContainerIndex < 0 {
+	index := t.selectedIndex()
+
+	switch {
+	case key.Matches(msg, t.keyMap.LineUp) && t.overscroll > 0:
+		t.overscroll--
+
+		return nil
+
+	case key.Matches(msg, t.keyMap.LineDown) && index == len(t.entries())-1:
+		// Limited to the rows there are by scrollToSelection
+		t.overscroll++
+
 		return nil
 	}
 
-	treeChanged := false
+	// Nothing to navigate if the execution event has no workflows
+	if index < 0 {
+		return nil
+	}
 
 	switch {
 	case key.Matches(msg, t.keyMap.Enter):
@@ -205,14 +316,10 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 
 	case key.Matches(msg, t.keyMap.LineUp):
-		treeChanged = t.selectPrevRow()
+		return t.selectRow(index - 1)
 
 	case key.Matches(msg, t.keyMap.LineDown):
-		treeChanged = t.selectNextRow()
-	}
-
-	if treeChanged {
-		return t.workflowEventSelectedCmd()
+		return t.selectRow(index + 1)
 	}
 
 	return nil
@@ -220,7 +327,7 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 
 func (t Model) View() tea.View {
 	lines, _, _ := t.renderLines()
-	lines = lines[min(t.scrollOffset, len(lines)):]
+	lines = lines[min(t.scrollOffset+t.overscroll, len(lines)):]
 
 	return tea.NewView(
 		lipgloss.NewStyle().
@@ -242,7 +349,9 @@ func (t *Model) scrollToSelection() {
 	}
 
 	// Do not leave unused space below the tree
-	t.scrollOffset = max(0, min(t.scrollOffset, len(lines)-t.height))
+	lastOffset := max(0, len(lines)-t.height)
+	t.scrollOffset = max(0, min(t.scrollOffset, lastOffset))
+	t.overscroll = min(t.overscroll, lastOffset-t.scrollOffset)
 }
 
 // renderLines renders the whole tree, wrapped to the width of the pane. It also
@@ -253,7 +362,7 @@ func (t Model) renderLines() ([]string, int, int) {
 	treeView := tree.Root("")
 	rowCount, firstRow, lastRow := 0, -1, -1
 
-	for workflowIndex, workflowName := range wms.WorkflowNames {
+	for _, workflowName := range wms.WorkflowNames {
 		if _, ok := t.workflowContainerMap[workflowName]; !ok {
 			continue
 		}
@@ -262,16 +371,11 @@ func (t Model) renderLines() ([]string, int, int) {
 		child = child.Root(workflowName.String())
 		rowCount++
 
-		containerNames := make([]string, 0)
-		for containerName := range t.workflowContainerMap[workflowName] {
-			containerNames = append(containerNames, containerName)
-		}
+		for containerIndex, containerName := range slices.Sorted(maps.Keys(t.workflowContainerMap[workflowName])) {
+			row := entry{workflowName: workflowName, containerName: containerName}
+			selected := t.selected != nil && *t.selected == row
 
-		sort.Strings(containerNames)
-
-		for containerIndex, containerName := range containerNames {
-			if t.selectedWorkflowIndex == workflowIndex && t.selectedContainerIndex == containerIndex {
-				containerName = t.styles.Selected.Render(containerName)
+			if selected {
 				firstRow, lastRow = rowCount, rowCount
 
 				if containerIndex == 0 {
@@ -279,8 +383,17 @@ func (t Model) renderLines() ([]string, int, int) {
 				}
 			}
 
-			child.Child(containerName)
+			child.Child(t.renderEntry(row, selected))
 			rowCount++
+		}
+
+		treeView.Child(child)
+	}
+
+	if len(t.waitingContainers) > 0 {
+		child := tree.Root("waiting")
+		for _, containerName := range t.waitingContainers {
+			child.Child(t.styles.Waiting.Render("○ " + containerName))
 		}
 
 		treeView.Child(child)
@@ -305,70 +418,48 @@ func (t Model) renderLines() ([]string, int, int) {
 	return lines, selectionStart, selectionEnd
 }
 
-func (t *Model) selectPrevRow() bool {
-	if t.selectedWorkflowIndex < 0 {
-		return false
+// renderEntry renders a container's name, with its state if that is known. Each
+// state has its own symbol and wording, so that none relies on colour.
+func (t Model) renderEntry(row entry, selected bool) string {
+	style := lipgloss.NewStyle()
+	symbol, wording := "", ""
+
+	details := make([]string, 0, 2)
+	if detail := t.entryStates[row].detail; detail != "" {
+		details = append(details, detail)
 	}
 
-	if t.selectedContainerIndex > 0 {
-		t.selectedContainerIndex--
-
-		return true
+	switch t.entryStates[row].state {
+	case messages.WorkflowContainerRunning:
+		style, symbol, wording = t.styles.Running, "● ", " running"
+	case messages.WorkflowContainerSucceeded:
+		style, symbol, wording = t.styles.Succeeded, "✓ ", " succeeded"
+	case messages.WorkflowContainerFailed:
+		style, symbol, wording = t.styles.Failed, "✗ ", " failed"
+	case messages.WorkflowContainerWarning:
+		style, symbol, wording = t.styles.Warning, "! ", " failed"
+		details = append(details, "warning")
 	}
 
-	// Advance previous workflow
-	for workflowIndex := t.selectedWorkflowIndex - 1; workflowIndex >= 0; workflowIndex-- {
-		workflowName := wms.WorkflowNames[workflowIndex]
-		if _, ok := t.workflowContainerMap[workflowName]; ok {
-			t.selectedWorkflowIndex = workflowIndex
-			t.selectedContainerIndex = len(t.workflowContainerMap[workflowName]) - 1
-
-			return true
-		}
+	if len(details) > 0 {
+		wording += " (" + strings.Join(details, ", ") + ")"
 	}
 
-	return false
-}
-
-func (t *Model) selectNextRow() bool {
-	if t.selectedContainerIndex < len(t.workflowContainerMap[wms.WorkflowNames[t.selectedWorkflowIndex]])-1 {
-		// Advance next container
-		t.selectedContainerIndex++
-
-		return true
+	if selected {
+		return t.styles.Selected.Render(symbol + row.containerName + wording)
 	}
 
-	// Advance next workflow
-	for workflowIndex, workflowName := range wms.WorkflowNames[(t.selectedWorkflowIndex + 1):] {
-		if _, ok := t.workflowContainerMap[workflowName]; ok {
-			t.selectedWorkflowIndex += workflowIndex + 1
-			t.selectedContainerIndex = 0
-
-			return true
-		}
-	}
-
-	return false
+	return style.Render(symbol + row.containerName + wording)
 }
 
 func (t Model) workflowEventSelectedCmd() tea.Cmd {
-	workflowName := wms.WorkflowNames[t.selectedWorkflowIndex]
-	containerNames := make([]string, 0)
-
-	for containerName := range t.workflowContainerMap[workflowName] {
-		containerNames = append(containerNames, containerName)
+	selected := messages.WorkflowEventSelected{
+		ExecutionEventName: t.executionEventName,
+		WorkflowName:       t.selected.workflowName.String(),
+		ContainerName:      t.selected.containerName,
 	}
 
-	sort.Strings(containerNames)
-
-	executionEventName := t.executionEventName
-	containerName := containerNames[t.selectedContainerIndex]
-
 	return func() tea.Msg {
-		return messages.WorkflowEventSelected{
-			ExecutionEventName: executionEventName,
-			WorkflowName:       workflowName.String(),
-			ContainerName:      containerName,
-		}
+		return selected
 	}
 }

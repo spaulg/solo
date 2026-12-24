@@ -28,7 +28,9 @@ func NewStartCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return projectControl.Start()
+			return showProgress(soloCtx, "solo start", func(_ func()) error {
+				return projectControl.Start()
+			})
 		}),
 	}
 

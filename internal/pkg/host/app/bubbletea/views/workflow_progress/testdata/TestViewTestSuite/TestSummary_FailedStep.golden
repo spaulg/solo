@@ -1,0 +1,4 @@
+solo start: failed
+  ✗ php-1 failed
+      pre_start_container: step `run A` failed with exit code 2
+  ✓ web-1 succeeded

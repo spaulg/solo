@@ -28,7 +28,9 @@ func NewRestartCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return projectControl.Restart()
+			return showProgress(soloCtx, "solo restart", func(_ func()) error {
+				return projectControl.Restart()
+			})
 		}),
 	}
 

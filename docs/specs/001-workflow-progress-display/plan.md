@@ -12,7 +12,7 @@ The command itself runs as a `tea.Cmd` returned from the view's `Init`, so Bubbl
 
 1. A subcommand passes its `ProjectControl` call to `showProgress`, a small helper in `cmd/solo/subcommand`. If stdin or stdout is not a terminal, the helper calls it directly and does nothing else. Otherwise it creates the view and runs the program, as `wflogs` does.
 2. `Init` returns a batch: the panes' own `Init` commands, one command that subscribes to the event manager and runs the `ProjectControl` call, and one that waits for the next event.
-3. Events reach the view through a queue. The waiting command returns one event as a message, and `Update` handles it and returns the command again, so events are handled one at a time and in order.
+3. Events reach the view through a queue. The waiting command waits for an event, then returns it in one message with any others that are ready. `Update` handles them in order and returns the command again, so a burst of events is one update. Consecutive output from the same step is joined before it reaches the panes.
 4. `ProjectControl` publishes an event naming the containers it will wait for, as soon as it knows them. Until one arrives that has containers, the view renders nothing and does not switch to the full screen. If the work finishes first, the view quits (R20).
 5. `Update` applies each event to the view's progress state, which holds the state of each workflow, container and step, and is the source of the closing summary. It passes the resulting messages straight to the panes. It does not return them as commands, because a batch does not keep their order.
 6. When the call returns, the same command waits for remaining events to be delivered, unsubscribes, releases the project lock, and puts the result on the queue behind them. The view shows the result and waits for the user to close it.
@@ -46,11 +46,11 @@ State held in memory is limited to the state of each workflow and container, eac
 - Any part of a message that is already in the file is skipped, so nothing is shown twice.
 - If the file is shorter than the output already announced for that step, the auditor has not caught up. The read is retried after a short delay, for up to one second, then what is there is shown.
 
-`execution_event_overview` passes these options to its two panes. `heading` gains a message that changes its text.
+`execution_event_overview` passes these options to its two panes. When live, it gives the tree 35% of the width instead of 20%, to fit the state shown beside each container. `heading` gains a message that changes its text.
 
 ### Behaviour worth reviewing
 
-- **Entries** are created by the first `StepStartedEvent`, `ErrorEvent`, `TimeoutEvent` or failed `CompleteEvent` for a workflow and container, so skipped and empty workflows never appear. Waiting containers are listed, unselectable, in a "waiting" group below the workflows until their first event arrives.
+- **Entries** are created by the first `StepStartedEvent`, `ErrorEvent`, `TimeoutEvent` or failed `CompleteEvent` for a workflow and container, so skipped and empty workflows never appear. Waiting containers are listed, unselectable, in a "waiting" group below the workflows until their first event arrives. Pressing Down on the last entry scrolls to any that do not fit, and Up scrolls back before moving the selection.
 - **Failed is final:** a completion that arrives after a timeout does not change the state. An `ErrorEvent` is shown at once, and a later timeout does not replace its reason.
 - **Warnings:** the workflow decides. A failed or timed-out `pre_stop_container` or `pre_destroy_container` is a warning; any other is a failure. The overall result is derived from the work's error and these warnings.
 - **Cleanup key** is `c`, which neither the tree nor the output pane uses.
@@ -105,6 +105,7 @@ State held in memory is limited to the state of each workflow and container, eac
 | `internal/pkg/host/app/audit` | Uses `ExecutionName` for its directory; same value as today |
 | `internal/pkg/host/infra/terminal` (new) | Terminal detection, process group interrupt, holding third-party log output |
 | `cmd/solo/subcommand` | `start`, `stop`, `restart`, `destroy`, `rebuild`, `clean` use the new `showProgress` helper (`progress.go`) |
+| `Makefile` | `make test` and `make citest` also cover `./cmd/...`, so that the `showProgress` tests run |
 | `test/mocks` | Updated guard factory |
 | `go.mod` | `github.com/charmbracelet/x/term` changes from indirect to direct; no version change |
 
