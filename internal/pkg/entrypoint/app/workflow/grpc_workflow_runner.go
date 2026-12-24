@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -191,10 +193,7 @@ func (t *GrpcWorkflowRunner) execute(
 		return 0, err
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go t.outputPipeReader(&wg, stdout, stderr, streamOutput)()
-	wg.Wait()
+	t.streamPipes(stdout, stderr, streamOutput)
 
 	err = cmd.Wait()
 
@@ -208,45 +207,89 @@ func (t *GrpcWorkflowRunner) execute(
 	return uint32(exitCode), nil // nolint:gosec
 }
 
-func (t *GrpcWorkflowRunner) outputPipeReader(
-	wg *sync.WaitGroup,
-	stdout io.ReadCloser,
-	stderr io.ReadCloser,
+// streamPipes streams both outputs until they are closed. Each is read separately
+// so a command that is silent on one does not hold back output from the other.
+func (t *GrpcWorkflowRunner) streamPipes(
+	stdout io.Reader,
+	stderr io.Reader,
 	streamOutput func(stdout string, stderr string) error,
-) func() {
-	return func() {
-		defer wg.Done()
+) {
+	// Messages cannot be sent concurrently on the same GRPC stream
+	var lock sync.Mutex
+	var wg sync.WaitGroup
 
-		stdoutBuffer := make([]byte, 64*1024)
-		stderrBuffer := make([]byte, 64*1024)
+	wg.Go(func() {
+		t.streamPipe("stdout", stdout, func(output string) error {
+			lock.Lock()
+			defer lock.Unlock()
 
-		for {
-			stdoutBytesRead, stdoutErr := stdout.Read(stdoutBuffer)
-			stderrBytesRead, stderrErr := stderr.Read(stderrBuffer)
+			return streamOutput(output, "")
+		})
+	})
 
-			// If either err returned not null and not EOF, break
-			if stdoutErr != nil && stdoutErr != io.EOF {
-				t.entrypointCtx.Logger.Error("Error reading from stdout stream", slog.Any("error", stdoutErr))
-				break
-			}
+	wg.Go(func() {
+		t.streamPipe("stderr", stderr, func(output string) error {
+			lock.Lock()
+			defer lock.Unlock()
 
-			if stderrErr != nil && stderrErr != io.EOF {
-				t.entrypointCtx.Logger.Error("Error reading from stderr stream", slog.Any("error", stderrErr))
-				break
-			}
+			return streamOutput("", output)
+		})
+	})
 
-			stdoutStr := string(stdoutBuffer[:stdoutBytesRead])
-			stderrStr := string(stderrBuffer[:stderrBytesRead])
+	wg.Wait()
+}
 
-			if err := streamOutput(stdoutStr, stderrStr); err != nil {
-				t.entrypointCtx.Logger.Error("failed to stream output")
-				break
-			}
+func (t *GrpcWorkflowRunner) streamPipe(name string, pipe io.Reader, send func(output string) error) {
+	buffer := make([]byte, 64*1024)
+	pending := 0
 
-			// End of streams
-			if stdoutErr != nil && stdoutErr == io.EOF && stderrErr != nil && stderrErr == io.EOF {
-				break
+	for {
+		bytesRead, readErr := pipe.Read(buffer[pending:])
+		available := pending + bytesRead
+
+		// Hold back a character split between reads until the rest of it arrives
+		complete := available
+		if readErr == nil {
+			complete -= incompleteSuffixLength(buffer[:available])
+		}
+
+		if complete > 0 {
+			// GRPC rejects strings that are not valid UTF-8
+			if err := send(strings.ToValidUTF8(string(buffer[:complete]), "\uFFFD")); err != nil {
+				t.entrypointCtx.Logger.Error("Failed to stream output", slog.String("stream", name), slog.Any("error", err))
+
+				// Keep reading so the command is not blocked by a full pipe
+				_, _ = io.Copy(io.Discard, pipe)
+				return
 			}
 		}
+
+		pending = copy(buffer, buffer[complete:available])
+
+		if readErr != nil {
+			if readErr != io.EOF {
+				t.entrypointCtx.Logger.Error("Error reading from output stream", slog.String("stream", name), slog.Any("error", readErr))
+			}
+
+			return
+		}
 	}
+}
+
+// incompleteSuffixLength returns the number of bytes at the end of data that
+// start a UTF-8 character but do not complete it.
+func incompleteSuffixLength(data []byte) int {
+	for length := 1; length < utf8.UTFMax && length <= len(data); length++ {
+		suffix := data[len(data)-length:]
+
+		if utf8.RuneStart(suffix[0]) {
+			if utf8.FullRune(suffix) {
+				return 0
+			}
+
+			return length
+		}
+	}
+
+	return 0
 }
