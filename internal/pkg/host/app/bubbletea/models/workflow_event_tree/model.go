@@ -4,6 +4,7 @@ import (
 	"maps"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -34,6 +35,9 @@ type Model struct {
 
 	selectedWorkflowIndex  int
 	selectedContainerIndex int
+
+	// scrollOffset is the number of lines hidden above the top of the pane
+	scrollOffset int
 
 	keyMap KeyMap
 	styles Styles
@@ -115,6 +119,7 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case WorkflowEventLoaded:
 		t.executionEventName = m.executionEvent
 		t.workflowContainerMap = m.workflowContainerMap
+		t.scrollOffset = 0
 
 	case tea.KeyMsg:
 		// If we're not the active model, ignore key events
@@ -122,6 +127,8 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = t.handleKey(m)
 		}
 	}
+
+	t.scrollToSelection()
 
 	return t, cmd
 }
@@ -212,7 +219,39 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (t Model) View() tea.View {
+	lines, _, _ := t.renderLines()
+	lines = lines[min(t.scrollOffset, len(lines)):]
+
+	return tea.NewView(
+		lipgloss.NewStyle().
+			Width(t.width).
+			MaxWidth(t.width).
+			Height(t.height).
+			MaxHeight(t.height).
+			Render(strings.Join(lines, "\n")),
+	)
+}
+
+// scrollToSelection scrolls the least distance needed to show the selected row.
+func (t *Model) scrollToSelection() {
+	lines, selectionStart, selectionEnd := t.renderLines()
+
+	if selectionEnd > 0 {
+		t.scrollOffset = min(t.scrollOffset, selectionStart)
+		t.scrollOffset = max(t.scrollOffset, selectionEnd-t.height)
+	}
+
+	// Do not leave unused space below the tree
+	t.scrollOffset = max(0, min(t.scrollOffset, len(lines)-t.height))
+}
+
+// renderLines renders the whole tree, wrapped to the width of the pane. It also
+// returns the range of lines to keep in view for the selected row, which includes
+// the workflow name when its first container is selected. The range is empty when
+// nothing is selected.
+func (t Model) renderLines() ([]string, int, int) {
 	treeView := tree.Root("")
+	rowCount, firstRow, lastRow := 0, -1, -1
 
 	for workflowIndex, workflowName := range wms.WorkflowNames {
 		if _, ok := t.workflowContainerMap[workflowName]; !ok {
@@ -221,6 +260,7 @@ func (t Model) View() tea.View {
 
 		child := tree.New()
 		child = child.Root(workflowName.String())
+		rowCount++
 
 		containerNames := make([]string, 0)
 		for containerName := range t.workflowContainerMap[workflowName] {
@@ -232,22 +272,37 @@ func (t Model) View() tea.View {
 		for containerIndex, containerName := range containerNames {
 			if t.selectedWorkflowIndex == workflowIndex && t.selectedContainerIndex == containerIndex {
 				containerName = t.styles.Selected.Render(containerName)
+				firstRow, lastRow = rowCount, rowCount
+
+				if containerIndex == 0 {
+					firstRow--
+				}
 			}
 
 			child.Child(containerName)
+			rowCount++
 		}
 
 		treeView.Child(child)
 	}
 
-	return tea.NewView(
-		lipgloss.NewStyle().
-			Width(t.width).
-			MaxWidth(t.width).
-			Height(t.height).
-			MaxHeight(t.height).
-			Render(treeView.String()),
-	)
+	var lines []string
+	selectionStart, selectionEnd := 0, 0
+
+	// A row takes more than one line when it is wider than the pane
+	for row, content := range strings.Split(treeView.String(), "\n") {
+		if row == firstRow {
+			selectionStart = len(lines)
+		}
+
+		lines = append(lines, strings.Split(lipgloss.NewStyle().Width(t.width).Render(content), "\n")...)
+
+		if row == lastRow {
+			selectionEnd = len(lines)
+		}
+	}
+
+	return lines, selectionStart, selectionEnd
 }
 
 func (t *Model) selectPrevRow() bool {
