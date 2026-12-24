@@ -14,6 +14,7 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/config"
 	"github.com/spaulg/solo/test"
+	"github.com/spaulg/solo/test/mocks/host/app/events"
 	"github.com/spaulg/solo/test/mocks/host/domain/compose"
 	"github.com/spaulg/solo/test/mocks/logging"
 )
@@ -44,15 +45,18 @@ func TestWorkflowGuardTestSuite(t *testing.T) {
 type WorkflowGuardTestSuite struct {
 	suite.Suite
 
-	mockLogger     *slog.Logger
-	mockConfig     *domain.Config
-	mockProject    *compose.MockProject
-	mockLogHandler *logging.MockHandler
+	mockLogger       *slog.Logger
+	mockConfig       *domain.Config
+	mockProject      *compose.MockProject
+	mockEventManager *events.MockEventManager
+	mockLogHandler   *logging.MockHandler
 }
 
 func (t *WorkflowGuardTestSuite) SetupTest() {
 	t.mockProject = &compose.MockProject{}
 	t.mockProject.On("GetMaxWorkflowTimeout", "first_pre_start_container").Return(30 * time.Second)
+
+	t.mockEventManager = &events.MockEventManager{}
 
 	t.mockLogHandler = &logging.MockHandler{}
 	t.mockLogger = slog.New(t.mockLogHandler)
@@ -77,6 +81,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowCompleteOrSkippedEvents() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
 		[]string{"test_container1", "test_container2"},
 	)
@@ -107,6 +112,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowCompleteOrSkippedEvents() {
 
 	t.NoError(err)
 	t.mockLogHandler.AssertExpectations(t.T())
+	t.mockEventManager.AssertNotCalled(t.T(), "Publish", mock.Anything)
 }
 
 func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedEventType() {
@@ -114,6 +120,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedEventType() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
 		[]string{"test_container1"},
 	)
@@ -145,6 +152,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedWorkflow() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
 		[]string{"test_container1"},
 	)
@@ -177,6 +185,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedContainer() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
 		[]string{"test_container1"},
 	)
@@ -213,6 +222,7 @@ func (t *WorkflowGuardTestSuite) TestWaitWithUnrecognisedWorkflow() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
 		[]string{"test_container1"},
 	)
@@ -223,4 +233,68 @@ func (t *WorkflowGuardTestSuite) TestWaitWithUnrecognisedWorkflow() {
 
 	t.ErrorContains(err, "encountered errors while waiting for containers")
 	t.ErrorContains(err, "[unrecognised workflow pre_start_container]")
+}
+
+func (t *WorkflowGuardTestSuite) TestWait_PublishesTimeoutEventWhenTimerExpires() {
+	t.mockLogHandler.On("Enabled", context.Background(), mock.Anything).Return(true)
+	t.mockLogHandler.On("Handle", context.Background(), mock.Anything).Return(nil)
+	t.mockProject.On("GetMaxWorkflowTimeout", "pre_stop_container").Return(10 * time.Millisecond)
+
+	t.mockEventManager.On("Publish", &wf.TimeoutEvent{
+		FullContainerName: "test_container1",
+		WorkflowName:      workflowcommon.PreStopContainer,
+	}).Once()
+
+	guard := NewWorkflowGuard(
+		t.mockLogger,
+		t.mockConfig,
+		t.mockProject,
+		t.mockEventManager,
+		[]workflowcommon.WorkflowName{workflowcommon.PreStopContainer},
+		[]string{"test_container1", "test_container2"},
+	)
+
+	guard.Publish(&wf.CompleteEvent{
+		BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			FullContainerName: "test_container2",
+			WorkflowName:      workflowcommon.PreStopContainer,
+		},
+		Successful: true,
+	})
+
+	err := guard.Wait(func(_ string, guardCallback func(name workflowcommon.WorkflowName) error) error {
+		return guardCallback(workflowcommon.PreStopContainer)
+	})
+
+	t.ErrorContains(err, "provisioning timer expired")
+	t.mockEventManager.AssertExpectations(t.T())
+}
+
+func (t *WorkflowGuardTestSuite) TestWait_DoesNotPublishTimeoutEventWhenWorkflowFails() {
+	t.mockLogHandler.On("Enabled", context.Background(), mock.Anything).Return(true)
+	t.mockLogHandler.On("Handle", context.Background(), mock.Anything).Return(nil)
+
+	guard := NewWorkflowGuard(
+		t.mockLogger,
+		t.mockConfig,
+		t.mockProject,
+		t.mockEventManager,
+		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
+		[]string{"test_container1"},
+	)
+
+	guard.Publish(&wf.CompleteEvent{
+		BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			FullContainerName: "test_container1",
+			WorkflowName:      workflowcommon.FirstPreStartContainer,
+		},
+		Successful: false,
+	})
+
+	err := guard.Wait(func(_ string, guardCallback func(name workflowcommon.WorkflowName) error) error {
+		return guardCallback(workflowcommon.FirstPreStartContainer)
+	})
+
+	t.ErrorContains(err, "did not complete successfully")
+	t.mockEventManager.AssertNotCalled(t.T(), "Publish", mock.Anything)
 }

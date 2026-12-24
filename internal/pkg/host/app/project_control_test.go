@@ -4,12 +4,15 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
+	"github.com/spaulg/solo/internal/pkg/host/app/project"
+	"github.com/spaulg/solo/internal/pkg/host/app/wms/wf"
 	domain2 "github.com/spaulg/solo/internal/pkg/host/domain"
 	config2 "github.com/spaulg/solo/internal/pkg/host/domain/config"
 	container_types "github.com/spaulg/solo/internal/pkg/host/infra/container"
@@ -405,6 +408,7 @@ func (t *ProjectControlTestSuite) TestStart_ComposeUpFails() {
 
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	t.mockOrchestrator.On("ComposeUp", serviceNames).Return(errors.New("mock orchestrator error"))
 
@@ -466,6 +470,7 @@ func (t *ProjectControlTestSuite) TestStart_GuardWaitFails() {
 
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	t.mockOrchestrator.On("ComposeUp", serviceNames).Return(nil)
 
@@ -527,6 +532,7 @@ func (t *ProjectControlTestSuite) TestStart_Succeeds() {
 
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	t.mockOrchestrator.On("ComposeUp", serviceNames).Return(nil)
 
@@ -817,6 +823,7 @@ func (t *ProjectControlTestSuite) TestStop_GuardWaitFails() {
 	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(errors.New("mock guard wait error"))
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	projectControl := NewProjectControl(
 		t.soloCtx,
@@ -879,6 +886,7 @@ func (t *ProjectControlTestSuite) TestStop_ComposeStopFails() {
 	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(nil)
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 	t.mockOrchestrator.On("ComposeStop", serviceNames).Return(errors.New("mock compose stop error"))
 
 	projectControl := NewProjectControl(
@@ -943,6 +951,7 @@ func (t *ProjectControlTestSuite) TestStop_Succeeds() {
 	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(nil)
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	t.mockOrchestrator.On("ComposeStop", serviceNames).Return(nil)
 	t.mockWorkflowManager.On("Wait").Return(nil)
@@ -1221,6 +1230,7 @@ func (t *ProjectControlTestSuite) TestDestroy_GuardWaitFails() {
 	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(errors.New("mock guard wait error"))
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	projectControl := NewProjectControl(
 		t.soloCtx,
@@ -1283,6 +1293,7 @@ func (t *ProjectControlTestSuite) TestDestroy_ComposeDownFails() {
 	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(nil)
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	t.mockOrchestrator.On("ComposeDown", serviceNames).Return(errors.New("mock compose down error"))
 
@@ -1351,6 +1362,7 @@ func (t *ProjectControlTestSuite) TestDestroy_Succeeds() {
 	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(nil)
 	t.mockWorkflowManager.On("Subscribe", mock.Anything)
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Publish", &wf.ContainersAwaitedEvent{FullContainerNames: []string{"test_server"}}).Once()
 
 	t.mockOrchestrator.On("ComposeDown", serviceNames).Return(nil)
 	t.mockWorkflowManager.On("Wait").Return(nil)
@@ -1380,4 +1392,182 @@ func (t *ProjectControlTestSuite) TestDestroy_Succeeds() {
 	t.mockWorkflowGuardFactory.AssertExpectations(t.T())
 	t.mockWorkflowManager.AssertExpectations(t.T())
 	t.mockWorkflowGuard.AssertExpectations(t.T())
+}
+
+func (t *ProjectControlTestSuite) TestStart_PublishesContainersAwaitedBeforeComposeUp() {
+	t.mockLogHandler.On("Handle", mock.Anything, mock.Anything).Return(nil)
+	t.expectRunningProject([]string{"test_server_1", "test_server_2"})
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(notRunningStatus(), nil)
+
+	published := t.recordContainersAwaited()
+	t.mockOrchestrator.On("ComposeUp", []string{"test_server"}).Run(func(_ mock.Arguments) {
+		t.Equal([][]string{{"test_server_1", "test_server_2"}}, *published)
+	}).Return(nil)
+
+	t.NoError(t.newProjectControl().Start())
+
+	t.Len(*published, 1)
+	t.mockOrchestrator.AssertExpectations(t.T())
+}
+
+func (t *ProjectControlTestSuite) TestStart_DoesNotPublishContainersAwaitedWithoutContainers() {
+	t.mockLogHandler.On("Handle", mock.Anything, mock.Anything).Return(nil)
+	t.expectRunningProject([]string{})
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(notRunningStatus(), nil)
+	t.mockOrchestrator.On("ComposeUp", []string{"test_server"}).Return(nil)
+
+	published := t.recordContainersAwaited()
+
+	t.NoError(t.newProjectControl().Start())
+
+	t.Empty(*published)
+}
+
+func (t *ProjectControlTestSuite) TestStop_DoesNotPublishContainersAwaitedWhenNothingRunning() {
+	t.expectRunningProject([]string{"test_server"})
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(notRunningStatus(), nil)
+	t.mockOrchestrator.On("ComposeStop", []string{"test_server"}).Return(nil)
+
+	published := t.recordContainersAwaited()
+
+	t.NoError(t.newProjectControl().Stop())
+
+	t.Empty(*published)
+}
+
+func (t *ProjectControlTestSuite) TestDestroy_DoesNotPublishContainersAwaitedWhenNothingRunning() {
+	t.expectRunningProject([]string{"test_server"})
+	t.mockProject.On("Profiles").Return([]string{})
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(notRunningStatus(), nil)
+	t.mockOrchestrator.On("ComposeDown", []string{"test_server"}).Return(nil)
+
+	published := t.recordContainersAwaited()
+
+	t.NoError(t.newProjectControl().Destroy())
+
+	t.Empty(*published)
+}
+
+func (t *ProjectControlTestSuite) TestRestart_PublishesContainersAwaitedForStopAndStart() {
+	t.mockLogHandler.On("Handle", mock.Anything, mock.Anything).Return(nil)
+	t.expectRunningProject([]string{"test_server"})
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(runningStatus(), nil).Once()
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(notRunningStatus(), nil).Once()
+
+	published := t.recordContainersAwaited()
+	t.mockOrchestrator.On("ComposeStop", []string{"test_server"}).Run(func(_ mock.Arguments) {
+		t.Len(*published, 1)
+	}).Return(nil)
+	t.mockOrchestrator.On("ComposeUp", []string{"test_server"}).Run(func(_ mock.Arguments) {
+		t.Len(*published, 2)
+	}).Return(nil)
+
+	t.NoError(t.newProjectControl().Restart())
+
+	t.Equal([][]string{{"test_server"}, {"test_server"}}, *published)
+	t.mockOrchestrator.AssertExpectations(t.T())
+}
+
+func (t *ProjectControlTestSuite) TestRebuild_PublishesContainersAwaitedForDestroyAndStart() {
+	t.mockLogHandler.On("Handle", mock.Anything, mock.Anything).Return(nil)
+	t.expectGuardedWorkflows()
+
+	// Rebuild reloads the project from disk, so use a real one
+	composeYml := []byte("name: test\nservices:\n  test_server:\n    image: scratch\n")
+	projectDirectory := t.T().TempDir()
+	t.NoError(os.WriteFile(filepath.Join(projectDirectory, project.DefaultProjectFileName), composeYml, 0600))
+
+	t.soloCtx.Config.StateDirectoryName = domain2.DefaultStateDirectoryName
+	loadedProject, err := project.FindProject(projectDirectory, t.soloCtx.Config, []string{})
+	t.Require().NoError(err)
+	t.Require().NoError(os.MkdirAll(loadedProject.GetStateDirectoryRoot(), 0700))
+	t.Require().NoError(os.WriteFile(loadedProject.GetGeneratedComposeFilePath(), composeYml, 0600))
+	t.soloCtx.Project = loadedProject
+
+	t.mockGrpcServerFactory.On("Build", t.mockOrchestrator, mock.Anything, mock.Anything, 0).Return(t.mockGrpcServer, nil)
+	t.mockOrchestrator.On("ServicesStatus", []string(nil)).Return(runningStatus(), nil).Once()
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(runningStatus(), nil).Once()
+	t.mockOrchestrator.On("ServicesStatus", []string{"test_server"}).Return(notRunningStatus(), nil).Once()
+	t.mockOrchestrator.On("ExportComposeConfiguration", mock.Anything, mock.Anything).Return(composeYml, nil)
+
+	published := t.recordContainersAwaited()
+	t.mockOrchestrator.On("ComposeDown", mock.Anything).Run(func(_ mock.Arguments) {
+		t.Len(*published, 1)
+	}).Return(nil)
+	t.mockOrchestrator.On("ComposeUp", []string{"test_server"}).Run(func(_ mock.Arguments) {
+		t.Len(*published, 2)
+	}).Return(nil)
+
+	t.NoError(t.newProjectControl().Rebuild())
+
+	t.Equal([][]string{{"test-test_server-1"}, {"test-test_server-1"}}, *published)
+	t.mockOrchestrator.AssertExpectations(t.T())
+}
+
+func (t *ProjectControlTestSuite) newProjectControl() *ProjectControl {
+	return NewProjectControl(
+		t.soloCtx,
+		t.mockWorkflowManager,
+		t.mockOrchestratorFactory,
+		t.mockGrpcServerFactory,
+		t.mockWorkflowGuardFactory,
+		t.mockAuditor,
+		t.mockWorkflowExecTraceRepository,
+	)
+}
+
+// expectGuardedWorkflows sets up a guard and gRPC server that succeed.
+func (t *ProjectControlTestSuite) expectGuardedWorkflows() {
+	t.mockOrchestratorFactory.On("Build").Return(t.mockOrchestrator, nil)
+	t.mockGrpcServer.On("Start").Return(nil)
+	t.mockGrpcServer.On("Stop").Return(nil)
+	t.mockWorkflowGuardFactory.On("Build", mock.Anything, mock.Anything).Return(t.mockWorkflowGuard)
+	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(nil)
+	t.mockWorkflowManager.On("Subscribe", mock.Anything)
+	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Wait")
+}
+
+// expectRunningProject sets up a project with one service, whose compose
+// file has already been generated, with the given container names.
+func (t *ProjectControlTestSuite) expectRunningProject(containerNames []string) {
+	t.expectGuardedWorkflows()
+
+	stateDirectory := t.T().TempDir()
+	composePath := filepath.Join(stateDirectory, "docker-compose.yml")
+	t.Require().NoError(os.WriteFile(composePath, []byte("services: {}"), 0600))
+
+	serviceNames := []string{"test_server"}
+	t.mockProject.On("Services").Return(t.mockServices)
+	t.mockProject.On("GetGeneratedComposeFilePath").Return(composePath)
+	t.mockProject.On("GetStateDirectoryRoot").Return(stateDirectory)
+	t.mockProject.On("ResolveStateDirectory", workflowExecTrackerFile).
+		Return(filepath.Join(stateDirectory, workflowExecTrackerFile))
+	t.mockServices.On("ServiceNames").Return(serviceNames)
+	t.mockServices.On("ExclusiveServiceNames").Return(serviceNames)
+	t.mockServices.On("ContainerNames", serviceNames).Return(containerNames, nil)
+	t.mockGrpcServerFactory.On("Build", t.mockOrchestrator, mock.Anything, t.mockProject, 0).Return(t.mockGrpcServer, nil)
+}
+
+// recordContainersAwaited collects the container names of each
+// ContainersAwaitedEvent, in the order they are published.
+func (t *ProjectControlTestSuite) recordContainersAwaited() *[][]string {
+	published := make([][]string, 0)
+
+	t.mockWorkflowManager.On("Publish", mock.AnythingOfType("*wf.ContainersAwaitedEvent")).
+		Run(func(args mock.Arguments) {
+			if event, ok := args.Get(0).(*wf.ContainersAwaitedEvent); ok {
+				published = append(published, event.FullContainerNames)
+			}
+		})
+
+	return &published
+}
+
+func runningStatus() *container_types.ServiceStatus {
+	return &container_types.ServiceStatus{RunningServices: []string{"test_server"}}
+}
+
+func notRunningStatus() *container_types.ServiceStatus {
+	return &container_types.ServiceStatus{NotRunningServices: []string{"test_server"}}
 }

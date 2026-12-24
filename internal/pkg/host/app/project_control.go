@@ -11,6 +11,7 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
 	"github.com/spaulg/solo/internal/pkg/host/app/project"
 	"github.com/spaulg/solo/internal/pkg/host/app/wms"
+	"github.com/spaulg/solo/internal/pkg/host/app/wms/wf"
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/events"
 	"github.com/spaulg/solo/internal/pkg/host/infra/container"
@@ -186,6 +187,8 @@ func (t *ProjectControl) internalStart() error {
 	t.eventManager.Subscribe(guard)
 	defer t.eventManager.Unsubscribe(guard)
 
+	t.publishContainersAwaited(containerNames)
+
 	// Start compose services
 	if err := orchestrator.ComposeUp(t.soloCtx.Project.Services().ServiceNames()); err != nil {
 		return fmt.Errorf("failed to start services: %w", err)
@@ -253,6 +256,8 @@ func (t *ProjectControl) internalStop() error {
 		t.eventManager.Subscribe(guard)
 		defer t.eventManager.Unsubscribe(guard)
 
+		t.publishContainersAwaited(containerNames)
+
 		if err := guard.Wait(stopGuard(orchestrator, t.soloCtx.Config.Entrypoint.ContainerEntrypointPath, t.soloCtx)); err != nil {
 			return fmt.Errorf("error waiting for services to complete workflows: %w", err)
 		}
@@ -317,6 +322,8 @@ func (t *ProjectControl) internalDestroy() error {
 		guard := t.workflowGuardFactory.Build(workflowNames, containerNames)
 		t.eventManager.Subscribe(guard)
 		defer t.eventManager.Unsubscribe(guard)
+
+		t.publishContainersAwaited(containerNames)
 
 		if err := guard.Wait(destroyGuard(orchestrator, t.soloCtx.Config.Entrypoint.ContainerEntrypointPath, t.soloCtx)); err != nil {
 			return fmt.Errorf("error waiting for services to complete workflows: %w", err)
@@ -458,6 +465,18 @@ func (t *ProjectControl) copyEntrypointToState() error {
 	}
 
 	return nil
+}
+
+// publishContainersAwaited announces the containers that are about to be
+// waited for. Nothing is published if there are none.
+func (t *ProjectControl) publishContainersAwaited(containerNames []string) {
+	if len(containerNames) == 0 {
+		return
+	}
+
+	t.eventManager.Publish(&wf.ContainersAwaitedEvent{
+		FullContainerNames: containerNames,
+	})
 }
 
 func (t *ProjectControl) launchGrpcService(

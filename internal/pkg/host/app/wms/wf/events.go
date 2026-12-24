@@ -56,3 +56,16 @@ type ErrorEvent struct {
 	BaseWorkflowEvent
 	Err error
 }
+
+// ContainersAwaitedEvent is published when a lifecycle command knows which
+// containers it will wait for, before any of them are asked to run a workflow.
+type ContainersAwaitedEvent struct {
+	FullContainerNames []string
+}
+
+// TimeoutEvent is published when a container did not complete a workflow
+// before its timeout, and is no longer being waited for.
+type TimeoutEvent struct {
+	FullContainerName string
+	WorkflowName      workflowcommon.WorkflowName
+}
