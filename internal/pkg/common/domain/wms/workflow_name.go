@@ -4,6 +4,8 @@ type WorkflowName int
 
 const (
 	Undefined WorkflowName = iota
+	PreStopContainer
+	PreDestroyContainer
 	FirstPreStartContainer
 	FirstPreStartService
 	PreStartContainer
@@ -12,12 +14,12 @@ const (
 	PostStartService
 	FirstPostStartContainer
 	FirstPostStartService
-	PreStopContainer
-	PreDestroyContainer
 )
 
 // nolint:gochecknoglobals
 var WorkflowNames = []WorkflowName{
+	PreStopContainer,
+	PreDestroyContainer,
 	FirstPreStartContainer,
 	FirstPreStartService,
 	PreStartContainer,
@@ -26,12 +28,14 @@ var WorkflowNames = []WorkflowName{
 	PostStartService,
 	FirstPostStartContainer,
 	FirstPostStartService,
-	PreStopContainer,
-	PreDestroyContainer,
 }
 
 func WorkflowNameFromString(name string) WorkflowName {
 	switch name {
+	case "pre_stop_container":
+		return PreStopContainer
+	case "pre_destroy_container":
+		return PreDestroyContainer
 	case "first_pre_start_container":
 		return FirstPreStartContainer
 	case "first_pre_start_service":
@@ -48,10 +52,6 @@ func WorkflowNameFromString(name string) WorkflowName {
 		return FirstPostStartContainer
 	case "first_post_start_service":
 		return FirstPostStartService
-	case "pre_stop_container":
-		return PreStopContainer
-	case "pre_destroy_container":
-		return PreDestroyContainer
 	default:
 		return Undefined
 	}
@@ -59,6 +59,10 @@ func WorkflowNameFromString(name string) WorkflowName {
 
 func (c WorkflowName) String() string {
 	switch c {
+	case PreStopContainer:
+		return "pre_stop_container"
+	case PreDestroyContainer:
+		return "pre_destroy_container"
 	case FirstPreStartContainer:
 		return "first_pre_start_container"
 	case FirstPreStartService:
@@ -75,10 +79,6 @@ func (c WorkflowName) String() string {
 		return "first_post_start_container"
 	case FirstPostStartService:
 		return "first_post_start_service"
-	case PreStopContainer:
-		return "pre_stop_container"
-	case PreDestroyContainer:
-		return "pre_destroy_container"
 	default:
 		return "unknown"
 	}

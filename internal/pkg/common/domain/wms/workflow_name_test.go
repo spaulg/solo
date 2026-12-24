@@ -53,3 +53,20 @@ func (t *WorkflowNameTestSuite) TestString() {
 
 	t.Equal("unknown", Undefined.String())
 }
+
+// TestWorkflowNames_Order checks the order workflows are displayed in. Stop and
+// destroy workflows come first because restart and rebuild run them first.
+func (t *WorkflowNameTestSuite) TestWorkflowNames_Order() {
+	t.Equal([]WorkflowName{
+		PreStopContainer,
+		PreDestroyContainer,
+		FirstPreStartContainer,
+		FirstPreStartService,
+		PreStartContainer,
+		PreStartService,
+		PostStartContainer,
+		PostStartService,
+		FirstPostStartContainer,
+		FirstPostStartService,
+	}, WorkflowNames)
+}
