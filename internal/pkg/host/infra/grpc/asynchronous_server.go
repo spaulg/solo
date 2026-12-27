@@ -74,18 +74,18 @@ func (t *AsynchronousServer) Start() error {
 
 		serviceNameInterceptor := interceptors2.NewServiceNameInterceptor()
 		containerNameInterceptor := interceptors2.NewContainerNameInterceptor(t.orchestrator)
-		firstPreStartCompleteInterceptor := interceptors2.NewFirstContainerCompleteInterceptor()
+		firstPreExecuteCompleteInterceptor := interceptors2.NewFirstContainerCompleteInterceptor()
 
 		t.server = grpc.NewServer(
 			grpc.Creds(t.transportCredentials),
 			grpc.ChainUnaryInterceptor(
 				serviceNameInterceptor.ServiceNameUnaryInterceptor,
-				firstPreStartCompleteInterceptor.FirstContainerCompleteUnaryInterceptor,
+				firstPreExecuteCompleteInterceptor.FirstContainerCompleteUnaryInterceptor,
 				containerNameInterceptor.ContainerNameUnaryInterceptor,
 			),
 			grpc.ChainStreamInterceptor(
 				serviceNameInterceptor.ServiceNameStreamInterceptor,
-				firstPreStartCompleteInterceptor.FirstContainerCompleteStreamInterceptor,
+				firstPreExecuteCompleteInterceptor.FirstContainerCompleteStreamInterceptor,
 				containerNameInterceptor.ContainerNameStreamInterceptor,
 			),
 		)

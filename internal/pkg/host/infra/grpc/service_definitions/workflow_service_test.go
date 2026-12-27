@@ -97,20 +97,20 @@ func (t *WorkflowServiceTestSuite) TestFirstContainerCompleteSkipsWorkflow() {
 	serviceNameContextValueName := interceptors2.ServiceName(interceptors2.ServiceNameContextValueName)
 	containerNameContextValueName := interceptors2.ContainerName(interceptors2.ContainerNameContextValueName)
 	fullContainerNameContextValueName := interceptors2.ContainerName(interceptors2.FullContainerNameContextValueName)
-	firstPreStartCompleteContextValueName := interceptors2.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstPreExecuteCompleteContextValueName := interceptors2.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
 	ctx = context.WithValue(ctx, containerNameContextValueName, "service-1")
 	ctx = context.WithValue(ctx, fullContainerNameContextValueName, "test_service-1")
-	ctx = context.WithValue(ctx, firstPreStartCompleteContextValueName, "true")
+	ctx = context.WithValue(ctx, firstPreExecuteCompleteContextValueName, "true")
 
 	t.mockGrpcServer.On("Context").Return(ctx)
 
 	t.mockGrpcServer.On("Recv").Return(&services.RunWorkflowStreamRequest{
 		Request: &services.RunWorkflowStreamRequest_RunRequest{
 			RunRequest: &services.WorkflowRunRequest{
-				WorkflowName: commonworkflow.FirstPreStartContainer.String(),
+				WorkflowName: commonworkflow.FirstPreExecuteContainer.String(),
 			},
 		},
 	}, nil).Once()
@@ -138,20 +138,20 @@ func (t *WorkflowServiceTestSuite) TestRunWorkflowSucceeds() {
 	serviceNameContextValueName := interceptors2.ServiceName(interceptors2.ServiceNameContextValueName)
 	containerNameContextValueName := interceptors2.ContainerName(interceptors2.ContainerNameContextValueName)
 	fullContainerNameContextValueName := interceptors2.ContainerName(interceptors2.FullContainerNameContextValueName)
-	firstPreStartCompleteContextValueName := interceptors2.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstPreExecuteCompleteContextValueName := interceptors2.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
 	ctx = context.WithValue(ctx, containerNameContextValueName, "service-1")
 	ctx = context.WithValue(ctx, fullContainerNameContextValueName, "test_service-1")
-	ctx = context.WithValue(ctx, firstPreStartCompleteContextValueName, "false")
+	ctx = context.WithValue(ctx, firstPreExecuteCompleteContextValueName, "false")
 
 	t.mockGrpcServer.On("Context").Return(ctx)
 
 	t.mockGrpcServer.On("Recv").Return(&services.RunWorkflowStreamRequest{
 		Request: &services.RunWorkflowStreamRequest_RunRequest{
 			RunRequest: &services.WorkflowRunRequest{
-				WorkflowName: commonworkflow.FirstPreStartContainer.String(),
+				WorkflowName: commonworkflow.FirstPreExecuteContainer.String(),
 			},
 		},
 	}, nil).Once()
@@ -182,20 +182,20 @@ func (t *WorkflowServiceTestSuite) TestRunWorkflowFails() {
 	serviceNameContextValueName := interceptors2.ServiceName(interceptors2.ServiceNameContextValueName)
 	containerNameContextValueName := interceptors2.ContainerName(interceptors2.ContainerNameContextValueName)
 	fullContainerNameContextValueName := interceptors2.ContainerName(interceptors2.FullContainerNameContextValueName)
-	firstPreStartCompleteContextValueName := interceptors2.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstPreExecuteCompleteContextValueName := interceptors2.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
 	ctx = context.WithValue(ctx, containerNameContextValueName, "service-1")
 	ctx = context.WithValue(ctx, fullContainerNameContextValueName, "test_service-1")
-	ctx = context.WithValue(ctx, firstPreStartCompleteContextValueName, "false")
+	ctx = context.WithValue(ctx, firstPreExecuteCompleteContextValueName, "false")
 
 	t.mockGrpcServer.On("Context").Return(ctx)
 
 	t.mockGrpcServer.On("Recv").Return(&services.RunWorkflowStreamRequest{
 		Request: &services.RunWorkflowStreamRequest_RunRequest{
 			RunRequest: &services.WorkflowRunRequest{
-				WorkflowName: commonworkflow.FirstPreStartContainer.String(),
+				WorkflowName: commonworkflow.FirstPreExecuteContainer.String(),
 			},
 		},
 	}, nil).Once()

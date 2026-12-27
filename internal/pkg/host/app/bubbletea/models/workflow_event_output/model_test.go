@@ -17,7 +17,7 @@ import (
 )
 
 const executionEventName = "2026-11-16T19-48-40.655095032Z"
-const workflowName = "first_pre_start_container"
+const workflowName = "first_pre_execute_container"
 
 func TestWorkflowEventOutputModelTestSuite(t *testing.T) {
 	suite.Run(t, new(WorkflowEventOutputModelTestSuite))

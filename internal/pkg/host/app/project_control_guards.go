@@ -14,38 +14,38 @@ func startGuard(
 	containerEntrypointPath string,
 ) func(container string, guardCallback func(name workflowcommon.WorkflowName) error) error {
 	return func(container string, guardCallback func(name workflowcommon.WorkflowName) error) error {
-		if err := guardCallback(workflowcommon.FirstPreStartContainer); err != nil {
+		if err := guardCallback(workflowcommon.FirstPreExecuteContainer); err != nil {
 			return err
 		}
 
-		if err := guardCallback(workflowcommon.FirstPreStartService); err != nil {
+		if err := guardCallback(workflowcommon.FirstPreExecuteService); err != nil {
 			return err
 		}
 
-		if err := guardCallback(workflowcommon.PreStartContainer); err != nil {
+		if err := guardCallback(workflowcommon.PreExecuteContainer); err != nil {
 			return err
 		}
 
-		if err := guardCallback(workflowcommon.PreStartService); err != nil {
+		if err := guardCallback(workflowcommon.PreExecuteService); err != nil {
 			return err
 		}
 
-		// Exec post start commands
-		postStartEvents := []workflowcommon.WorkflowName{
-			workflowcommon.PostStartContainer,
-			workflowcommon.PostStartService,
-			workflowcommon.FirstPostStartContainer,
-			workflowcommon.FirstPostStartService,
+		// Exec post execute commands
+		postExecuteEvents := []workflowcommon.WorkflowName{
+			workflowcommon.PostExecuteContainer,
+			workflowcommon.PostExecuteService,
+			workflowcommon.FirstPostExecuteContainer,
+			workflowcommon.FirstPostExecuteService,
 		}
 
-		for _, event := range postStartEvents {
-			postStartCommand := []string{
+		for _, event := range postExecuteEvents {
+			postExecuteCommand := []string{
 				containerEntrypointPath,
 				"trigger-event",
 				event.String(),
 			}
 
-			if err := orchestrator.StartCommand(container, postStartCommand); err != nil {
+			if err := orchestrator.StartCommand(container, postExecuteCommand); err != nil {
 				return fmt.Errorf("error running compose: %w", err)
 			}
 

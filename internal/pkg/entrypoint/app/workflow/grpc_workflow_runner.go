@@ -18,8 +18,8 @@ import (
 	entrypointcontext "github.com/spaulg/solo/internal/pkg/entrypoint/app/context"
 )
 
-const FirstPreStartContainerCompleteMetadataKey = "first_pre_start_container_complete"
-const FirstPostStartContainerCompleteMetadataKey = "first_post_start_container_complete"
+const FirstPreExecuteContainerCompleteMetadataKey = "first_pre_execute_container_complete"
+const FirstPostExecuteContainerCompleteMetadataKey = "first_post_execute_container_complete"
 
 type GrpcWorkflowRunner struct {
 	entrypointCtx  *entrypointcontext.EntrypointContext
@@ -139,10 +139,10 @@ func (t *GrpcWorkflowRunner) Execute(workflowName commonworkflow.WorkflowName) e
 
 		case services.WorkflowAction_COMPLETE_ACTION:
 			switch workflowName {
-			case commonworkflow.FirstPreStartContainer:
-				t.metadataState.Set(FirstPreStartContainerCompleteMetadataKey, "true")
-			case commonworkflow.FirstPostStartContainer:
-				t.metadataState.Set(FirstPostStartContainerCompleteMetadataKey, "true")
+			case commonworkflow.FirstPreExecuteContainer:
+				t.metadataState.Set(FirstPreExecuteContainerCompleteMetadataKey, "true")
+			case commonworkflow.FirstPostExecuteContainer:
+				t.metadataState.Set(FirstPostExecuteContainerCompleteMetadataKey, "true")
 			}
 
 		default:

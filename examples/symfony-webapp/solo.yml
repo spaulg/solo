@@ -27,7 +27,7 @@ services:
       replicas: 3
 
     x-workflows:
-      first_pre_start_container:
+      first_pre_execute_container:
         timeout: 180s
 
         steps:
@@ -53,7 +53,7 @@ services:
             working_dir: /tmp
             run: mv composer.phar /usr/local/bin/composer
 
-      first_pre_start_service:
+      first_pre_execute_service:
         timeout: 180s
         
         steps:
