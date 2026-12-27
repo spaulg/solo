@@ -40,4 +40,5 @@ paths:
 ## Persistence
 
 - State files are accessed through a `domain.*Repository` interface built on `EntityRepository[T]` and implemented by the generic `repository.JSONFileRepository[T]`, which writes atomically. `Load` returns the zero value and no error when the file is missing, so handle `nil`.
+- The audit timeline (`events.jsonl`) is append-only. It is accessed through `domain.TimelineRepository`, implemented by the generic `repository.JSONLinesRepository[T]`. `Load` skips lines it cannot decode and returns no entries when the file is missing.
 - Build state paths with the `Project` methods (`ResolveStateDirectory`, `GetServiceMountDirectory`, ...). Never hardcode `.solo`; the directory name is configurable.

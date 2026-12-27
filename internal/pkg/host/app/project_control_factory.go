@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spaulg/solo/internal/pkg/host/app/audit"
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
@@ -16,20 +17,18 @@ import (
 
 func ProjectControlFactory(soloCtx *context.CliContext) (*ProjectControl, error) {
 	execEventRepository := repository.NewJSONFileRepository[*domain.ExecutionEvent]()
-	containerStepMapRepository := repository.NewJSONFileRepository[domain.ContainerStepMap]()
-	workflowStepLogMetaRepository := repository.NewJSONFileRepository[*domain.WorkflowStepLogMeta]()
 	workflowExecTraceRepository := repository.NewJSONFileRepository[*domain.WorkflowExecTrace]()
 	logWriter := repository.NewAppendFileStore()
+	timelineRepository := repository.NewJSONLinesRepository[domain.TimelineEntry]()
 
 	auditor := audit.NewAuditor(
 		soloCtx,
 		soloCtx.Logger,
-		soloCtx.Config,
 		soloCtx.Project,
 		execEventRepository,
-		containerStepMapRepository,
-		workflowStepLogMetaRepository,
 		logWriter,
+		timelineRepository,
+		time.Now,
 	)
 
 	// Event manager
@@ -46,11 +45,11 @@ func ProjectControlFactory(soloCtx *context.CliContext) (*ProjectControl, error)
 	}
 
 	workflowFactory := wms.NewWorkflowFactory()
-	workflowRunner := wms.NewWorkflowRunner(soloCtx.Config, soloCtx.Project, eventManager, workflowFactory)
+	workflowRunner := wms.NewWorkflowRunner(soloCtx.Config, soloCtx.Project, eventManager, workflowFactory, time.Now)
 
 	grpcServerFactory := grpc.NewMutualTLSServerFactory(soloCtx.Logger, soloCtx.Project, certificateAuthority, workflowRunner)
 
-	workflowGuardFactory := wms.NewWorkflowGuardFactory(soloCtx.Logger, soloCtx.Config, soloCtx.Project)
+	workflowGuardFactory := wms.NewWorkflowGuardFactory(soloCtx.Logger, soloCtx.Config, soloCtx.Project, eventManager, time.Now)
 
 	// Project control
 	projectControl := NewProjectControl(

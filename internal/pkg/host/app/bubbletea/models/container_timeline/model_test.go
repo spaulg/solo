@@ -1,0 +1,637 @@
+package container_timeline
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/suite"
+
+	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/layout"
+	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/messages"
+	"github.com/spaulg/solo/internal/pkg/host/domain"
+	"github.com/spaulg/solo/internal/pkg/host/infra/repository"
+)
+
+const executionEventName = "2026-12-27T09-00-00.1Z"
+const headerLines = 1
+
+func TestContainerTimelineModelTestSuite(t *testing.T) {
+	suite.Run(t, new(ContainerTimelineModelTestSuite))
+}
+
+type ContainerTimelineModelTestSuite struct {
+	suite.Suite
+
+	auditLogsPath string
+	activeModel   *layout.ActiveModel
+}
+
+// failingLogReader cannot read any output.
+type failingLogReader struct{}
+
+func (t failingLogReader) NewReader(_ string) (io.ReadCloser, error) {
+	return nil, errors.New("mock read error")
+}
+
+func (t *ContainerTimelineModelTestSuite) SetupTest() {
+	t.auditLogsPath = t.T().TempDir()
+	t.activeModel = layout.NewActiveModel()
+	t.activeModel.SetActiveModel("container_list")
+}
+
+func (t *ContainerTimelineModelTestSuite) writeOutput(workflowName string, stepID string, output string) {
+	workflowPath := filepath.Join(t.auditLogsPath, executionEventName, workflowName)
+	t.Require().NoError(os.MkdirAll(workflowPath, 0700))
+	t.Require().NoError(os.WriteFile(filepath.Join(workflowPath, stepID+".out"), []byte(output), 0600))
+}
+
+func (t *ContainerTimelineModelTestSuite) numberedLines(prefix string, count int) []string {
+	lines := make([]string, 0, count)
+	for i := 1; i <= count; i++ {
+		lines = append(lines, fmt.Sprintf("%s line %04d", prefix, i))
+	}
+
+	return lines
+}
+
+// newWorkflow returns a workflow that ran one step for each step ID.
+func (t *ContainerTimelineModelTestSuite) newWorkflow(
+	name string,
+	status domain.WorkflowStatus,
+	stepIDs ...string,
+) domain.WorkflowTimeline {
+	workflow := domain.WorkflowTimeline{Name: name, Status: status, Offset: time.Second}
+	for _, stepID := range stepIDs {
+		workflow.Steps = append(workflow.Steps, domain.StepTimeline{
+			ID:       stepID,
+			Command:  "run-" + stepID,
+			Offset:   time.Second,
+			Finished: true,
+			Duration: time.Second,
+		})
+	}
+
+	return workflow
+}
+
+func (t *ContainerTimelineModelTestSuite) newModel(width int, height int) tea.Model {
+	var model tea.Model = NewModel(t.activeModel, t.auditLogsPath, repository.NewAppendFileStore())
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) newContainerSelected(
+	name string,
+	workflows ...domain.WorkflowTimeline,
+) messages.ContainerSelected {
+	return messages.ContainerSelected{
+		ExecutionEventName: executionEventName,
+		Container: &domain.ContainerTimeline{
+			Name:      name,
+			FullName:  "test_project-" + name,
+			Workflows: workflows,
+		},
+	}
+}
+
+// selectContainer selects a container and loads the output of its steps.
+func (t *ContainerTimelineModelTestSuite) selectContainer(
+	model tea.Model,
+	name string,
+	workflows ...domain.WorkflowTimeline,
+) tea.Model {
+	model, cmd := model.Update(t.newContainerSelected(name, workflows...))
+	t.Require().NotNil(cmd)
+	model, _ = model.Update(cmd())
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) content(model tea.Model) string {
+	return ansi.Strip(model.View().Content)
+}
+
+// timelineLines returns the lines shown below the header, without trailing spaces.
+func (t *ContainerTimelineModelTestSuite) timelineLines(model tea.Model) []string {
+	lines := strings.Split(t.content(model), "\n")
+	t.Require().GreaterOrEqual(len(lines), headerLines)
+	lines = lines[headerLines:]
+
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+
+	return lines
+}
+
+// shownLines returns the lines of the timeline without the space below them.
+func (t *ContainerTimelineModelTestSuite) shownLines(model tea.Model) []string {
+	return strings.Split(strings.TrimRight(strings.Join(t.timelineLines(model), "\n"), "\n"), "\n")
+}
+
+// heading returns the heading of a workflow, with single spaces.
+func (t *ContainerTimelineModelTestSuite) heading(model tea.Model, workflowName string) string {
+	for _, line := range t.timelineLines(model) {
+		fields := strings.Fields(line)
+		if len(fields) > 2 && fields[2] == workflowName {
+			return strings.Join(fields, " ")
+		}
+	}
+
+	t.Failf("Heading not found", "%s", workflowName)
+
+	return ""
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_BeforeSelection() {
+	t.Contains(t.content(t.newModel(80, 20)), "Select a container to view its timeline")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_ShowsStatusOfEachWorkflow() {
+	timedOut := t.newWorkflow("post_execute_container", domain.WorkflowTimedOut)
+	timedOut.Offset = 72300 * time.Millisecond
+
+	skipped := t.newWorkflow("first_pre_execute_service", domain.WorkflowSkipped)
+	skipped.Offset = 12300 * time.Millisecond
+
+	model := t.selectContainer(
+		t.newModel(120, 60),
+		"php-1",
+		t.newWorkflow("first_pre_execute_container", domain.WorkflowSucceeded, "a", "b", "c"),
+		skipped,
+		t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "d"),
+		timedOut,
+		t.newWorkflow("post_execute_service", domain.WorkflowIncomplete, "e", "f"),
+	)
+
+	t.Contains(t.content(model), "php-1")
+	t.Regexp(`^. ✓ first_pre_execute_container succeeded · 3 steps · \+1\.0s$`, t.heading(model, "first_pre_execute_container"))
+	t.Regexp(`^. – first_pre_execute_service skipped · 0 steps · \+12\.3s$`, t.heading(model, "first_pre_execute_service"))
+	t.Regexp(`^. ✗ pre_execute_container failed · 1 step · \+1\.0s$`, t.heading(model, "pre_execute_container"))
+	t.Regexp(`^. ! post_execute_container timed out · 0 steps · \+1m12\.3s$`, t.heading(model, "post_execute_container"))
+	t.Regexp(`^. … post_execute_service incomplete · 2 steps · \+1\.0s$`, t.heading(model, "post_execute_service"))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_OffsetRoundsUpToOneMinute() {
+	workflow := t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a")
+	workflow.Offset = 59960 * time.Millisecond
+
+	model := t.selectContainer(t.newModel(120, 20), "php-1", workflow)
+
+	t.Contains(t.heading(model, "pre_execute_container"), "+1m0.0s")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_ShowsStepsWithAllOutput() {
+	first := t.numberedLines("first", 1000)
+	second := t.numberedLines("second", 1000)
+	t.writeOutput("pre_execute_container", "a", strings.Join(first, "\n")+"\n")
+	t.writeOutput("pre_execute_container", "b", strings.Join(second, "\r\n")+"\r\n")
+
+	workflow := domain.WorkflowTimeline{
+		Name:   "pre_execute_container",
+		Status: domain.WorkflowFailed,
+		Offset: 12 * time.Second,
+		Steps: []domain.StepTimeline{
+			{
+				ID:               "a",
+				Name:             "Clear project cache",
+				Command:          "rm",
+				Arguments:        []string{"-rf", "var/my cache"},
+				WorkingDirectory: "/var/www/project",
+				Offset:           12300 * time.Millisecond,
+				Finished:         true,
+				Duration:         200 * time.Millisecond,
+			},
+			{
+				ID:               "b",
+				Command:          "make",
+				WorkingDirectory: "/srv",
+				Offset:           13 * time.Second,
+				Finished:         true,
+				ExitCode:         3,
+				Duration:         72 * time.Second,
+			},
+		},
+	}
+
+	expected := []string{
+		"    Clear project cache  +12.3s",
+		`    $ rm -rf "var/my cache"  (path: /var/www/project, exit: 0, took 0.2s)`,
+	}
+	for _, line := range first {
+		expected = append(expected, "      "+line)
+	}
+
+	expected = append(expected, "    $ make  +13.0s  (path: /srv, exit: 3, took 1m12.0s)")
+	for _, line := range second {
+		expected = append(expected, "      "+line)
+	}
+
+	model := t.selectContainer(t.newModel(120, 2100), "php-1", workflow)
+
+	t.Equal(expected, t.shownLines(model)[1:])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_KeepsBlankLinesInOutput() {
+	t.writeOutput("pre_execute_container", "a", "\n  indented\n\nlast\n")
+
+	model := t.selectContainer(
+		t.newModel(120, 20), "php-1", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a"),
+	)
+
+	t.Equal([]string{"", "        indented", "", "      last"}, t.shownLines(model)[2:])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_StepWithoutOutput() {
+	model := t.selectContainer(
+		t.newModel(120, 20), "php-1", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a"),
+	)
+
+	t.Equal([]string{
+		"    $ run-a  +1.0s  (exit: 0, took 1.0s)",
+		"      (no output)",
+	}, t.shownLines(model)[1:])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_UnfinishedStep() {
+	t.writeOutput("pre_execute_container", "a", "partial output")
+
+	workflow := t.newWorkflow("pre_execute_container", domain.WorkflowIncomplete)
+	workflow.Steps = []domain.StepTimeline{
+		{ID: "a", Command: "sleep", Arguments: []string{"60"}, WorkingDirectory: "/srv", Offset: 2 * time.Second},
+	}
+
+	model := t.selectContainer(t.newModel(120, 20), "php-1", workflow)
+
+	t.Equal([]string{
+		"    $ sleep 60  +2.0s  (path: /srv, not finished)",
+		"      partial output",
+	}, t.shownLines(model)[1:])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_WorkflowWithoutSteps() {
+	model := t.selectContainer(
+		t.newModel(120, 20), "php-1", t.newWorkflow("pre_execute_container", domain.WorkflowTimedOut),
+	)
+
+	t.Equal([]string{"    (no steps ran)"}, t.shownLines(model)[1:])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_OutputCannotBeRead() {
+	var model tea.Model = NewModel(t.activeModel, t.auditLogsPath, failingLogReader{})
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: 120, Height: 20})
+	model = t.selectContainer(model, "php-1", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a"))
+
+	t.Contains(t.content(model), "$ run-a")
+	t.Contains(t.content(model), "mock read error")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_DiscardsOutputOfAnotherContainer() {
+	model := t.newModel(120, 20)
+	_, staleCmd := model.Update(t.newContainerSelected(
+		"php-1", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "stale"),
+	))
+
+	model = t.selectContainer(model, "php-2", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a"))
+	t.Require().NotNil(staleCmd)
+	model, _ = model.Update(staleCmd())
+
+	t.Contains(t.content(model), "$ run-a")
+	t.NotContains(t.content(model), "$ run-stale")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ClearsWhenCommandChanges() {
+	model := t.selectContainer(
+		t.newModel(120, 20), "php-1", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a"),
+	)
+	t.Contains(t.content(model), "$ run-a")
+
+	model, _ = model.Update(messages.ExecutionEventHighlighted{ExecutionEvent: "other"})
+	t.NotContains(t.content(model), "$ run-a")
+	t.Contains(t.content(model), "Select a container to view its timeline")
+}
+
+func (t *ContainerTimelineModelTestSuite) focus(model tea.Model) tea.Model {
+	model, _ = model.Update(messages.TimelineFocused{})
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) press(model tea.Model, code rune) tea.Model {
+	model, _ = model.Update(tea.KeyPressMsg{Code: code})
+
+	return model
+}
+
+// newThreeWorkflowModel returns a focused model with three collapsed workflows.
+func (t *ContainerTimelineModelTestSuite) newThreeWorkflowModel() tea.Model {
+	return t.focus(t.selectContainer(
+		t.newModel(120, 20),
+		"php-1",
+		t.newWorkflow("first", domain.WorkflowSucceeded, "a"),
+		t.newWorkflow("second", domain.WorkflowSucceeded, "b"),
+		t.newWorkflow("third", domain.WorkflowSucceeded, "c"),
+	))
+}
+
+// expandedNames returns the names of the expanded workflows, checking that only those
+// show their steps.
+func (t *ContainerTimelineModelTestSuite) expandedNames(model tea.Model) []string {
+	names := make([]string, 0)
+
+	for _, workflow := range model.(Model).workflows {
+		name := workflow.timeline.Name
+		expanded := strings.HasPrefix(t.heading(model, name), "▾ ")
+		if expanded {
+			names = append(names, name)
+		} else {
+			t.True(strings.HasPrefix(t.heading(model, name), "▸ "))
+		}
+
+		for _, step := range workflow.timeline.Steps {
+			t.Equal(expanded, strings.Contains(t.content(model), "$ run-"+step.ID))
+		}
+	}
+
+	return names
+}
+
+// selectedName returns the name of the workflow whose heading is styled as selected.
+func (t *ContainerTimelineModelTestSuite) selectedName(model tea.Model) string {
+	names := make([]string, 0)
+
+	for _, workflow := range model.(Model).workflows {
+		if strings.Contains(model.View().Content, DefaultStyles().Selected.Render(workflow.timeline.Name)) {
+			names = append(names, workflow.timeline.Name)
+		}
+	}
+
+	t.Require().Len(names, 1)
+
+	return names[0]
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ExpandsWorkflowsThatDidNotSucceed() {
+	model := t.selectContainer(
+		t.newModel(120, 40),
+		"php-1",
+		t.newWorkflow("succeeded", domain.WorkflowSucceeded, "a"),
+		t.newWorkflow("failed", domain.WorkflowFailed, "b"),
+		t.newWorkflow("skipped", domain.WorkflowSkipped),
+		t.newWorkflow("timed_out", domain.WorkflowTimedOut, "c"),
+		t.newWorkflow("incomplete", domain.WorkflowIncomplete, "d"),
+	)
+
+	t.Equal([]string{"failed", "timed_out", "incomplete"}, t.expandedNames(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_SelectsWithArrowKeys() {
+	model := t.newThreeWorkflowModel()
+	t.Equal("first", t.selectedName(model))
+
+	model = t.press(model, tea.KeyUp)
+	t.Equal("first", t.selectedName(model))
+
+	model = t.press(t.press(model, tea.KeyDown), tea.KeyDown)
+	t.Equal("third", t.selectedName(model))
+
+	model = t.press(model, tea.KeyDown)
+	t.Equal("third", t.selectedName(model))
+
+	model = t.press(model, tea.KeyUp)
+	t.Equal("second", t.selectedName(model))
+	t.Empty(t.expandedNames(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_SelectsWithLetterKeys() {
+	model := t.press(t.newThreeWorkflowModel(), 'j')
+	t.Equal("second", t.selectedName(model))
+
+	model = t.press(model, 'k')
+	t.Equal("first", t.selectedName(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_TogglesOnlySelectedWorkflow() {
+	model := t.press(t.newThreeWorkflowModel(), tea.KeyDown)
+
+	model = t.press(model, tea.KeyEnter)
+	t.Equal([]string{"second"}, t.expandedNames(model))
+	t.Equal("second", t.selectedName(model))
+
+	model = t.press(model, tea.KeyEnter)
+	t.Empty(t.expandedNames(model))
+	t.Equal("second", t.selectedName(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ResetsForAnotherContainer() {
+	model := t.press(t.press(t.newThreeWorkflowModel(), tea.KeyDown), tea.KeyEnter)
+
+	model = t.selectContainer(
+		model,
+		"php-2",
+		t.newWorkflow("first", domain.WorkflowSucceeded, "d"),
+		t.newWorkflow("second", domain.WorkflowSucceeded, "e"),
+	)
+
+	t.Equal("first", t.selectedName(model))
+	t.Empty(t.expandedNames(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_IgnoresKeysWithoutFocus() {
+	model := t.newThreeWorkflowModel()
+	t.activeModel.SetActiveModel("container_list")
+
+	model = t.press(t.press(model, tea.KeyDown), tea.KeyEnter)
+
+	t.Equal("first", t.selectedName(model))
+	t.Empty(t.expandedNames(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_DoesNotTakeFocusWithoutContainer() {
+	t.focus(t.newModel(120, 20))
+
+	t.True(t.activeModel.IsActive("container_list"))
+}
+
+// newLongModel returns a focused model with two expanded workflows of 32 lines each,
+// and all the lines of its timeline. The pane shows 10 lines.
+func (t *ContainerTimelineModelTestSuite) newLongModel() (tea.Model, []string) {
+	t.writeOutput("first", "a", strings.Join(t.numberedLines("first", 30), "\n"))
+	t.writeOutput("second", "b", strings.Join(t.numberedLines("second", 30), "\n"))
+
+	workflows := []domain.WorkflowTimeline{
+		t.newWorkflow("first", domain.WorkflowFailed, "a"),
+		t.newWorkflow("second", domain.WorkflowFailed, "b"),
+	}
+
+	lines := t.shownLines(t.selectContainer(t.newModel(120, 100), "php-1", workflows...))
+	t.Require().Len(lines, 64)
+
+	return t.focus(t.selectContainer(t.newModel(120, 10+headerLines), "php-1", workflows...)), lines
+}
+
+// assertScrolls checks which line is at the top of the pane after a key is pressed, and
+// that the selected workflow is unchanged.
+func (t *ContainerTimelineModelTestSuite) assertScrolls(
+	model tea.Model,
+	lines []string,
+	msg tea.KeyPressMsg,
+	expectedOffset int,
+) tea.Model {
+	model, _ = model.Update(msg)
+
+	t.Equal(lines[expectedOffset:expectedOffset+10], t.timelineLines(model), msg.String())
+	t.Equal(0, model.(Model).selectedIndex)
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ScrollsByPage() {
+	model, lines := t.newLongModel()
+
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: tea.KeyPgDown}, 10)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'f'}, 20)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: tea.KeySpace}, 30)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: tea.KeyPgUp}, 20)
+	t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'b'}, 10)
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ScrollsByHalfPage() {
+	model, lines := t.newLongModel()
+
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'd'}, 5)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}, 10)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'u'}, 5)
+	t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, 0)
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ScrollsToTopAndBottom() {
+	model, lines := t.newLongModel()
+
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: tea.KeyEnd}, 54)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: tea.KeyHome}, 0)
+	model = t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'g', Mod: tea.ModShift, Text: "G"}, 54)
+	t.assertScrolls(model, lines, tea.KeyPressMsg{Code: 'g'}, 0)
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ReachesEveryLine() {
+	model, lines := t.newLongModel()
+
+	reached := t.timelineLines(model)
+	for range 6 {
+		model = t.press(model, tea.KeyPgDown)
+		reached = append(reached, t.timelineLines(model)...)
+	}
+
+	t.Subset(reached, lines)
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_SelectionShowsWorkflow() {
+	model, lines := t.newLongModel()
+
+	model = t.press(model, tea.KeyDown)
+	t.Equal(lines[32:42], t.timelineLines(model))
+
+	model = t.press(model, tea.KeyUp)
+	t.Equal(lines[:10], t.timelineLines(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ReturnsToSelectionWhenToggled() {
+	model, _ := t.newLongModel()
+
+	model = t.press(t.press(model, tea.KeyEnd), tea.KeyEnter)
+
+	t.True(strings.HasPrefix(t.heading(model, "first"), "▸ "))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_KeepsSelectedHeadingVisible() {
+	workflows := make([]domain.WorkflowTimeline, 0)
+	for i := 1; i <= 8; i++ {
+		workflows = append(workflows, t.newWorkflow(fmt.Sprintf("workflow_%d", i), domain.WorkflowSucceeded, "a"))
+	}
+
+	model := t.focus(t.selectContainer(t.newModel(120, 3+headerLines), "php-1", workflows...))
+
+	for i := 2; i <= 8; i++ {
+		model = t.press(model, tea.KeyDown)
+		t.Contains(t.content(model), fmt.Sprintf("workflow_%d", i))
+	}
+
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: 120, Height: 1 + headerLines})
+	t.Contains(t.content(model), "workflow_8")
+
+	// Growing again leaves no unused space above the timeline
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: 120, Height: 20})
+	t.Contains(t.content(model), "workflow_1")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_KeepsSelectedHeadingVisibleWhenLinesWrap() {
+	t.writeOutput("first_pre_execute_container", "a", strings.Repeat("long output ", 50))
+
+	model := t.focus(t.selectContainer(
+		t.newModel(120, 20),
+		"php-1",
+		t.newWorkflow("first_pre_execute_container", domain.WorkflowFailed, "a"),
+		t.newWorkflow("post_execute_container", domain.WorkflowSucceeded, "b"),
+	))
+	model = t.press(model, tea.KeyDown)
+
+	// The output now takes many more lines, and the heading more than one
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: 24, Height: 6 + headerLines})
+
+	joined := strings.Join(strings.Fields(t.content(model)), "")
+	t.Contains(joined, "▸✓post_execute_containersucceeded·1step·+1.0s")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_WrapsLongLines() {
+	output := strings.Repeat("Z", 200) + "END"
+	t.writeOutput("pre_execute_container", "a", output)
+
+	model := t.selectContainer(
+		t.newModel(40, 40), "php-1", t.newWorkflow("pre_execute_container", domain.WorkflowFailed, "a"),
+	)
+
+	t.Contains(strings.Join(strings.Fields(t.content(model)), ""), output)
+
+	for _, line := range t.shownLines(model) {
+		if strings.Contains(line, "Z") {
+			t.True(strings.HasPrefix(line, "      Z"), line)
+		}
+	}
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_EscapeReturnsToContainers() {
+	_, cmd := t.newThreeWorkflowModel().Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	t.Require().NotNil(cmd)
+	t.Equal(messages.TimelineUnfocused{}, cmd())
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_EscapeBeforeLoaded() {
+	model, _ := t.newModel(120, 20).Update(t.newContainerSelected(
+		"php-1", t.newWorkflow("first", domain.WorkflowSucceeded, "a"),
+	))
+
+	_, cmd := t.focus(model).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+
+	t.Require().NotNil(cmd)
+	t.Equal(messages.TimelineUnfocused{}, cmd())
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_HeaderShowsFocus() {
+	model := t.selectContainer(
+		t.newModel(120, 20), "php-1", t.newWorkflow("first", domain.WorkflowSucceeded, "a"),
+	)
+	t.Contains(t.content(model), "php-1  enter to view")
+
+	t.Contains(t.content(t.focus(model)), "php-1  enter to expand or collapse · esc to return")
+}

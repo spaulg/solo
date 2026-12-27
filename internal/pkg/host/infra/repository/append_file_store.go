@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 type AppendFileStore struct{}
@@ -15,6 +16,10 @@ func NewAppendFileStore() *AppendFileStore {
 func (t *AppendFileStore) Append(filePath string, data []byte) error {
 	if len(data) == 0 {
 		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(filePath), 0700); err != nil {
+		return fmt.Errorf("failed to create directory for file %s: %w", filePath, err)
 	}
 
 	outputFile, err := os.OpenFile(filePath, os.O_SYNC|os.O_RDWR|os.O_CREATE|os.O_APPEND, 0600)

@@ -6,8 +6,8 @@ import (
 
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/layout"
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/messages"
-	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/models/workflow_event_output"
-	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/models/workflow_event_tree"
+	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/models/container_list"
+	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/models/container_timeline"
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 )
 
@@ -17,15 +17,14 @@ type Model struct {
 	width  int
 	height int
 
-	workflowEventTree   tea.Model
-	workflowEventOutput tea.Model
+	containerList     tea.Model
+	containerTimeline tea.Model
 }
 
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
-	containerStepMapRepository domain.ContainerStepMapRepository,
-	workflowStepLogMetaRepository domain.WorkflowStepLogMetaRepository,
+	timelineRepository domain.TimelineRepository,
 	logReader domain.LogReader,
 ) Model {
 	return Model{
@@ -36,16 +35,14 @@ func NewModel(
 				layout.NewFillLayoutSpec(lipgloss.NewStyle().Border(lipgloss.RoundedBorder())),
 			},
 		),
-		workflowEventTree: workflow_event_tree.NewModel(
+		containerList: container_list.NewModel(
 			activeModel,
 			auditLogsPath,
-			containerStepMapRepository,
+			timelineRepository,
 		),
-		workflowEventOutput: workflow_event_output.NewModel(
+		containerTimeline: container_timeline.NewModel(
 			activeModel,
 			auditLogsPath,
-			containerStepMapRepository,
-			workflowStepLogMetaRepository,
 			logReader,
 		),
 	}
@@ -66,15 +63,15 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, t.layoutManager.ResizeComponents(
 			t.width,
 			t.height,
-			&t.workflowEventTree,
-			&t.workflowEventOutput,
+			&t.containerList,
+			&t.containerTimeline,
 		)...)
 
 	default:
 		// Forward message
 		for _, model := range []*tea.Model{
-			&t.workflowEventTree,
-			&t.workflowEventOutput,
+			&t.containerList,
+			&t.containerTimeline,
 		} {
 			*model, cmd = (*model).Update(msg)
 			cmds = append(cmds, cmd)
@@ -86,7 +83,7 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (t Model) View() tea.View {
 	return tea.NewView(t.layoutManager.Render(
-		t.workflowEventTree.View().Content,
-		t.workflowEventOutput.View().Content,
+		t.containerList.View().Content,
+		t.containerTimeline.View().Content,
 	))
 }

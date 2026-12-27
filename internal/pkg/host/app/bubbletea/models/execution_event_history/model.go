@@ -97,9 +97,9 @@ func (t Model) Init() tea.Cmd {
 		basePath := t.soloCtx.Project.ResolveStateDirectory("audit_logs")
 
 		for id, eventData := range t.executionEventRepository.ReverseWalk(basePath, "event.json") {
-			status := "failed"
-			if eventData.Error == "" {
-				status = "succeeded"
+			// A failed clean can leave a directory without a record
+			if eventData == nil {
+				continue
 			}
 
 			eventDateTime, err := time.Parse("2006-01-02T15-04-05.999999999Z", id)
@@ -113,7 +113,7 @@ func (t Model) Init() tea.Cmd {
 					{ColumnID: "DATE", Value: eventDateTime.Format(time.RFC1123)},
 					{ColumnID: "EVENT", Value: eventData.CommandPath},
 					{ColumnID: "COMMAND", Value: strings.Join(eventData.CommandArgs, " ")},
-					{ColumnID: "STATUS", Value: status},
+					{ColumnID: "STATUS", Value: eventStatus(eventData)},
 					{ColumnID: "ERROR", Value: eventData.Error},
 				},
 			})
@@ -169,4 +169,15 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (t Model) View() tea.View {
 	return tea.NewView(t.table.View().Content)
+}
+
+func eventStatus(event *domain.ExecutionEvent) string {
+	switch {
+	case !event.Complete:
+		return "interrupted"
+	case event.Error != "":
+		return "failed"
+	default:
+		return "succeeded"
+	}
 }

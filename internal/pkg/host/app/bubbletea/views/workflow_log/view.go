@@ -27,8 +27,7 @@ type View struct {
 
 func NewView(soloCtx *context.CliContext) (tea.Model, error) {
 	executionEventRepository := repository.NewJSONFileRepository[*domain.ExecutionEvent]()
-	containerStepMapRepository := repository.NewJSONFileRepository[domain.ContainerStepMap]()
-	workflowStepLogMetaRepository := repository.NewJSONFileRepository[*domain.WorkflowStepLogMeta]()
+	timelineRepository := repository.NewJSONLinesRepository[domain.TimelineEntry]()
 	logReader := repository.NewAppendFileStore()
 	auditLogsPath := soloCtx.Project.ResolveStateDirectory("audit_logs")
 	activeModel := layout.NewActiveModel()
@@ -53,8 +52,7 @@ func NewView(soloCtx *context.CliContext) (tea.Model, error) {
 		executionEventOverview: execution_event_overview.NewModel(
 			activeModel,
 			auditLogsPath,
-			containerStepMapRepository,
-			workflowStepLogMetaRepository,
+			timelineRepository,
 			logReader,
 		),
 	}, nil

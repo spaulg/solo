@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,8 @@ type WorkflowGuard struct {
 	logger                    *slog.Logger
 	config                    *domain2.Config
 	project                   domain2.Project
+	eventManager              events.Manager
+	clock                     func() time.Time
 	channelLock               sync.Mutex
 	containers                []string
 	workflowContainerChannels map[workflowcommon.WorkflowName]map[string]chan int
@@ -29,6 +32,8 @@ func NewWorkflowGuard(
 	logger *slog.Logger,
 	config *domain2.Config,
 	project domain2.Project,
+	eventManager events.Manager,
+	clock func() time.Time,
 	workflows []workflowcommon.WorkflowName,
 	containers []string,
 ) *WorkflowGuard {
@@ -49,6 +54,8 @@ func NewWorkflowGuard(
 		logger:                    logger,
 		config:                    config,
 		project:                   project,
+		eventManager:              eventManager,
+		clock:                     clock,
 		channelLock:               sync.Mutex{},
 		containers:                containers,
 		workflowContainerChannels: workflowContainerChannels,
@@ -152,6 +159,8 @@ func (t *WorkflowGuard) Wait(callback func(container string, guardCallback func(
 				select {
 				case <-timer.C:
 					t.logger.Error("Container failed to complete workflow before timeout", slog.String("container", container), slog.String("workflow", workflowName.String()))
+					t.publishTimedOut(workflowName, container)
+
 					return errors.New("provisioning timer expired")
 
 				case <-t.workflowContainerChannels[workflowName][container]:
@@ -191,4 +200,15 @@ func (t *WorkflowGuard) Wait(callback func(container string, guardCallback func(
 
 	t.logger.Info("All containers completed successfully")
 	return nil
+}
+
+func (t *WorkflowGuard) publishTimedOut(workflowName workflowcommon.WorkflowName, fullContainerName string) {
+	t.eventManager.Publish(&wf.TimedOutEvent{
+		BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			OccurredAt:        t.clock(),
+			ContainerName:     strings.TrimPrefix(fullContainerName, t.project.Name()+"-"),
+			FullContainerName: fullContainerName,
+			WorkflowName:      workflowName,
+		},
+	})
 }
