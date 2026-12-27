@@ -60,7 +60,7 @@ func (t *WorkflowSessionTestSuite) TestMissingServiceName() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.PreStartService,
+		commonworkflow.PreExecuteService,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -90,7 +90,7 @@ func (t *WorkflowSessionTestSuite) TestMissingContainerName() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.PreStartService,
+		commonworkflow.PreExecuteService,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -122,7 +122,7 @@ func (t *WorkflowSessionTestSuite) TestMissingFullContainerName() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.PreStartService,
+		commonworkflow.PreExecuteService,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -152,7 +152,7 @@ func (t *WorkflowSessionTestSuite) TestAccessors() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.PreStartService,
+		commonworkflow.PreExecuteService,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -161,7 +161,7 @@ func (t *WorkflowSessionTestSuite) TestAccessors() {
 	t.NotNil(workflowSession)
 	t.NoError(err)
 
-	t.Equal(commonworkflow.PreStartService, workflowSession.GetWorkflowName())
+	t.Equal(commonworkflow.PreExecuteService, workflowSession.GetWorkflowName())
 	t.Equal("test_service", workflowSession.GetServiceName())
 	t.Equal("test_service-1", workflowSession.GetFullContainerName())
 	t.Equal("service-1", workflowSession.GetContainerName())
@@ -177,7 +177,7 @@ func (t *WorkflowSessionTestSuite) TestHasFirstContainerWorkflowRunTrue() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -190,7 +190,7 @@ func (t *WorkflowSessionTestSuite) TestHasFirstContainerWorkflowRunTrue() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -211,7 +211,7 @@ func (t *WorkflowSessionTestSuite) TestHasFirstContainerWorkflowRunFalse() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -224,7 +224,7 @@ func (t *WorkflowSessionTestSuite) TestHasFirstContainerWorkflowRunFalse() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -245,7 +245,7 @@ func (t *WorkflowSessionTestSuite) TestRunCommand() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -258,7 +258,7 @@ func (t *WorkflowSessionTestSuite) TestRunCommand() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -294,7 +294,7 @@ func (t *WorkflowSessionTestSuite) TestRecvReturnsError() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -307,7 +307,7 @@ func (t *WorkflowSessionTestSuite) TestRecvReturnsError() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -331,7 +331,7 @@ func (t *WorkflowSessionTestSuite) TestRecvIncorrectCommandResult() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -344,7 +344,7 @@ func (t *WorkflowSessionTestSuite) TestRecvIncorrectCommandResult() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -366,7 +366,7 @@ func (t *WorkflowSessionTestSuite) TestRecvWithoutExitCode() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -379,7 +379,7 @@ func (t *WorkflowSessionTestSuite) TestRecvWithoutExitCode() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -409,7 +409,7 @@ func (t *WorkflowSessionTestSuite) TestRecvWithExitCode() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -422,7 +422,7 @@ func (t *WorkflowSessionTestSuite) TestRecvWithExitCode() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,
@@ -455,7 +455,7 @@ func (t *WorkflowSessionTestSuite) TestMarkComplete() {
 	serviceNameContextValueName := interceptors.ServiceName(interceptors.ServiceNameContextValueName)
 	fullContainerNameContextValueName := interceptors.ContainerName(interceptors.FullContainerNameContextValueName)
 	containerNameContextValueName := interceptors.ContainerName(interceptors.ContainerNameContextValueName)
-	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreStartContainer)
+	firstContainerCompleteValueName := interceptors.FirstContainerComplete(commonworkflow.FirstPreExecuteContainer)
 
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, serviceNameContextValueName, "test_service")
@@ -468,7 +468,7 @@ func (t *WorkflowSessionTestSuite) TestMarkComplete() {
 	workflowSession, err := NewWorkflowSession(
 		t.mockLogger,
 		t.mockProject,
-		commonworkflow.FirstPreStartContainer,
+		commonworkflow.FirstPreExecuteContainer,
 		t.mockGrpcServer,
 		t.mockWorkflowExecTracker,
 		t.mockOrchestrator,

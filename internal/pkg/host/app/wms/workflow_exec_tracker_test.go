@@ -45,18 +45,18 @@ func (t *WorkflowExecTrackerTestSuite) TestExecutionTracking() {
 	executionTracker, err := NewWorkflowExecTracker(t.trackingFile, t.mockRepository)
 	t.NoError(err)
 
-	workflowList = []string{"service:first_pre_start_service"}
-	loaded, err := executionTracker.MarkExecuted("service", commonworkflow.FirstPreStartService)
+	workflowList = []string{"service:first_pre_execute_service"}
+	loaded, err := executionTracker.MarkExecuted("service", commonworkflow.FirstPreExecuteService)
 	t.NoError(err)
 	t.True(loaded)
 
-	workflowList = []string{"service:first_pre_start_service", "service:pre_start_service"}
-	loaded2, err := executionTracker.MarkExecuted("service", commonworkflow.PreStartService)
+	workflowList = []string{"service:first_pre_execute_service", "service:pre_execute_service"}
+	loaded2, err := executionTracker.MarkExecuted("service", commonworkflow.PreExecuteService)
 	t.NoError(err)
 	t.True(loaded2)
 
-	workflowList = []string{"service:pre_start_service"}
-	err = executionTracker.Clear([]string{"service"}, []commonworkflow.WorkflowName{commonworkflow.FirstPreStartService})
+	workflowList = []string{"service:pre_execute_service"}
+	err = executionTracker.Clear([]string{"service"}, []commonworkflow.WorkflowName{commonworkflow.FirstPreExecuteService})
 	t.NoError(err)
 
 	t.mockRepository.AssertExpectations(t.T())
@@ -71,11 +71,11 @@ func (t *WorkflowExecTrackerTestSuite) TestSaveReturnsError() {
 	executionTracker, err := NewWorkflowExecTracker(t.trackingFile, t.mockRepository)
 	t.NoError(err)
 
-	loaded, err := executionTracker.MarkExecuted("service", commonworkflow.FirstPreStartService)
+	loaded, err := executionTracker.MarkExecuted("service", commonworkflow.FirstPreExecuteService)
 	t.ErrorContains(err, "mock save error")
 	t.True(loaded)
 
-	err = executionTracker.Clear([]string{"service"}, []commonworkflow.WorkflowName{commonworkflow.FirstPreStartService})
+	err = executionTracker.Clear([]string{"service"}, []commonworkflow.WorkflowName{commonworkflow.FirstPreExecuteService})
 	t.ErrorContains(err, "mock save error")
 
 	t.mockRepository.AssertExpectations(t.T())

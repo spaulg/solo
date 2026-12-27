@@ -38,7 +38,7 @@ Two binaries cooperate over gRPC:
 2. `app.ProjectControlFactory` is the composition root: it wires the repositories, auditor, event manager, orchestrator factory, gRPC server factory and workflow guard factory into `ProjectControl`.
 3. `ProjectControl` exports a generated `.solo/docker-compose.yml`. `ExportComposeConfiguration` in `infra/container/docker.go` rewrites each service: entrypoint replaced (the original is prepended to the command), user forced to root, solo mounts and host UID/GID variables added.
 4. The mutual TLS gRPC server starts on `workflow.grpc.server_port` (default 0, a random port) and writes its address to `.solo/services_all/provisioner_host`, which containers read.
-5. `ComposeUp` runs. Inside each container the entrypoint requests the pre-start workflows, then `exec`s the real command. The host triggers post-start, pre-stop and pre-destroy workflows by running `solo-entrypoint trigger-event <name>` in the container.
+5. `ComposeUp` runs. Inside each container the entrypoint requests the pre-execute workflows, then `exec`s the real command. The host triggers post-execute, pre-stop and pre-destroy workflows by running `solo-entrypoint trigger-event <name>` in the container.
 6. `WorkflowGuard` blocks until every container reports each expected workflow as complete or skipped, or its timeout expires.
 
 The host decides what runs: the container sends a workflow name, and the server streams back one command at a time and receives output and exit codes. Steps are never read inside the container.

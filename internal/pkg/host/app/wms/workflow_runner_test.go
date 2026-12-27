@@ -227,7 +227,7 @@ func (t *WorkflowRunnerTestSuite) TestServiceWorkflowRun() {
 	t.hasServiceWorkflowRunError = nil
 	t.hasFirstContainerWorkflowRun = false
 
-	t.testWorkflowExecFor(commonworkflow.FirstPreStartContainer, 0)
+	t.testWorkflowExecFor(commonworkflow.FirstPreExecuteContainer, 0)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -250,7 +250,7 @@ func (t *WorkflowRunnerTestSuite) TestContainerWorkflowRun() {
 	t.hasServiceWorkflowRunError = nil
 	t.hasFirstContainerWorkflowRun = true
 
-	t.testWorkflowExecFor(commonworkflow.FirstPreStartContainer, 0)
+	t.testWorkflowExecFor(commonworkflow.FirstPreExecuteContainer, 0)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -268,8 +268,8 @@ func (t *WorkflowRunnerTestSuite) TestContainerWorkflowRun() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestFirstPreStartZeroWorkflowStepTrigger() {
-	t.testWorkflowExecFor(commonworkflow.FirstPreStartContainer, 0)
+func (t *WorkflowRunnerTestSuite) TestFirstPreExecuteZeroWorkflowStepTrigger() {
+	t.testWorkflowExecFor(commonworkflow.FirstPreExecuteContainer, 0)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -287,8 +287,8 @@ func (t *WorkflowRunnerTestSuite) TestFirstPreStartZeroWorkflowStepTrigger() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestPreStartZeroWorkflowStepTrigger() {
-	t.testWorkflowExecFor(commonworkflow.PreStartContainer, 0)
+func (t *WorkflowRunnerTestSuite) TestPreExecuteZeroWorkflowStepTrigger() {
+	t.testWorkflowExecFor(commonworkflow.PreExecuteContainer, 0)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -306,8 +306,8 @@ func (t *WorkflowRunnerTestSuite) TestPreStartZeroWorkflowStepTrigger() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestPostStartZeroWorkflowStepTrigger() {
-	t.testWorkflowExecFor(commonworkflow.PostStartContainer, 0)
+func (t *WorkflowRunnerTestSuite) TestPostExecuteZeroWorkflowStepTrigger() {
+	t.testWorkflowExecFor(commonworkflow.PostExecuteContainer, 0)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -363,8 +363,8 @@ func (t *WorkflowRunnerTestSuite) TestPreDestroyZeroWorkflowStepTrigger() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestFirstPreStartNonZeroWorkflowStepTrigger() {
-	t.testWorkflowExecFor(commonworkflow.FirstPreStartContainer, 10)
+func (t *WorkflowRunnerTestSuite) TestFirstPreExecuteNonZeroWorkflowStepTrigger() {
+	t.testWorkflowExecFor(commonworkflow.FirstPreExecuteContainer, 10)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -383,8 +383,8 @@ func (t *WorkflowRunnerTestSuite) TestFirstPreStartNonZeroWorkflowStepTrigger() 
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestPreStartNonZeroWorkflowStepTrigger() {
-	t.testWorkflowExecFor(commonworkflow.PreStartContainer, 10)
+func (t *WorkflowRunnerTestSuite) TestPreExecuteNonZeroWorkflowStepTrigger() {
+	t.testWorkflowExecFor(commonworkflow.PreExecuteContainer, 10)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -402,8 +402,8 @@ func (t *WorkflowRunnerTestSuite) TestPreStartNonZeroWorkflowStepTrigger() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestPostStartNonZeroWorkflowStepTrigger() {
-	t.testWorkflowExecFor(commonworkflow.PostStartContainer, 10)
+func (t *WorkflowRunnerTestSuite) TestPostExecuteNonZeroWorkflowStepTrigger() {
+	t.testWorkflowExecFor(commonworkflow.PostExecuteContainer, 10)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -555,8 +555,8 @@ func (t *WorkflowRunnerTestSuite) testServerRecvErrorFor(wfName commonworkflow.W
 	}).Return()
 }
 
-func (t *WorkflowRunnerTestSuite) TestFirstPreStartRecvError() {
-	t.testServerRecvErrorFor(commonworkflow.FirstPreStartContainer)
+func (t *WorkflowRunnerTestSuite) TestFirstPreExecuteRecvError() {
+	t.testServerRecvErrorFor(commonworkflow.FirstPreExecuteContainer)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -573,8 +573,8 @@ func (t *WorkflowRunnerTestSuite) TestFirstPreStartRecvError() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestPreStartRecvError() {
-	t.testServerRecvErrorFor(commonworkflow.PreStartContainer)
+func (t *WorkflowRunnerTestSuite) TestPreExecuteRecvError() {
+	t.testServerRecvErrorFor(commonworkflow.PreExecuteContainer)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,
@@ -591,8 +591,8 @@ func (t *WorkflowRunnerTestSuite) TestPreStartRecvError() {
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
 }
 
-func (t *WorkflowRunnerTestSuite) TestPostStartRecvError() {
-	t.testServerRecvErrorFor(commonworkflow.PostStartContainer)
+func (t *WorkflowRunnerTestSuite) TestPostExecuteRecvError() {
+	t.testServerRecvErrorFor(commonworkflow.PostExecuteContainer)
 
 	workflowService := NewWorkflowRunner(
 		t.mockConfig,

@@ -22,18 +22,18 @@ func (t *WorkflowExecTraceTestSuite) TestNewWorkflowExecTrace() {
 
 	var loaded bool
 
-	loaded = workflowExecTrace.MarkExecuted("service", commonworkflow.FirstPreStartService)
-	t.Equal([]string{"service:first_pre_start_service"}, workflowExecTrace.Get())
+	loaded = workflowExecTrace.MarkExecuted("service", commonworkflow.FirstPreExecuteService)
+	t.Equal([]string{"service:first_pre_execute_service"}, workflowExecTrace.Get())
 	t.True(loaded)
 
-	loaded = workflowExecTrace.MarkExecuted("service", commonworkflow.PreStartService)
-	t.Equal([]string{"service:first_pre_start_service", "service:pre_start_service"}, workflowExecTrace.Get())
+	loaded = workflowExecTrace.MarkExecuted("service", commonworkflow.PreExecuteService)
+	t.Equal([]string{"service:first_pre_execute_service", "service:pre_execute_service"}, workflowExecTrace.Get())
 	t.True(loaded)
 
-	loaded = workflowExecTrace.MarkExecuted("service", commonworkflow.FirstPreStartService)
-	t.Equal([]string{"service:first_pre_start_service", "service:pre_start_service"}, workflowExecTrace.Get())
+	loaded = workflowExecTrace.MarkExecuted("service", commonworkflow.FirstPreExecuteService)
+	t.Equal([]string{"service:first_pre_execute_service", "service:pre_execute_service"}, workflowExecTrace.Get())
 	t.False(loaded)
 
-	workflowExecTrace.Clear([]string{"service"}, []commonworkflow.WorkflowName{commonworkflow.FirstPreStartService})
-	t.Equal([]string{"service:pre_start_service"}, workflowExecTrace.Get())
+	workflowExecTrace.Clear([]string{"service"}, []commonworkflow.WorkflowName{commonworkflow.FirstPreExecuteService})
+	t.Equal([]string{"service:pre_execute_service"}, workflowExecTrace.Get())
 }

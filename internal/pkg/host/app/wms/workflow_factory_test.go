@@ -48,7 +48,7 @@ func (t *WorkflowFactoryTestSuite) SetupTest() {
 
 func (t *WorkflowFactoryTestSuite) TestBuild() {
 	serviceName := "test"
-	workflowName := workflowcommon.FirstPreStartContainer
+	workflowName := workflowcommon.FirstPreExecuteContainer
 
 	workflowConfig := compose_types.NewServiceWorkflowConfig(make([]domain2.WorkflowStep, 0), nil, nil)
 

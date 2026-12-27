@@ -6,28 +6,28 @@ const (
 	Undefined WorkflowName = iota
 	PreStopContainer
 	PreDestroyContainer
-	FirstPreStartContainer
-	FirstPreStartService
-	PreStartContainer
-	PreStartService
-	PostStartContainer
-	PostStartService
-	FirstPostStartContainer
-	FirstPostStartService
+	FirstPreExecuteContainer
+	FirstPreExecuteService
+	PreExecuteContainer
+	PreExecuteService
+	PostExecuteContainer
+	PostExecuteService
+	FirstPostExecuteContainer
+	FirstPostExecuteService
 )
 
 // nolint:gochecknoglobals
 var WorkflowNames = []WorkflowName{
 	PreStopContainer,
 	PreDestroyContainer,
-	FirstPreStartContainer,
-	FirstPreStartService,
-	PreStartContainer,
-	PreStartService,
-	PostStartContainer,
-	PostStartService,
-	FirstPostStartContainer,
-	FirstPostStartService,
+	FirstPreExecuteContainer,
+	FirstPreExecuteService,
+	PreExecuteContainer,
+	PreExecuteService,
+	PostExecuteContainer,
+	PostExecuteService,
+	FirstPostExecuteContainer,
+	FirstPostExecuteService,
 }
 
 func WorkflowNameFromString(name string) WorkflowName {
@@ -36,22 +36,22 @@ func WorkflowNameFromString(name string) WorkflowName {
 		return PreStopContainer
 	case "pre_destroy_container":
 		return PreDestroyContainer
-	case "first_pre_start_container":
-		return FirstPreStartContainer
-	case "first_pre_start_service":
-		return FirstPreStartService
-	case "pre_start_container":
-		return PreStartContainer
-	case "pre_start_service":
-		return PreStartService
-	case "post_start_container":
-		return PostStartContainer
-	case "post_start_service":
-		return PostStartService
-	case "first_post_start_container":
-		return FirstPostStartContainer
-	case "first_post_start_service":
-		return FirstPostStartService
+	case "first_pre_execute_container":
+		return FirstPreExecuteContainer
+	case "first_pre_execute_service":
+		return FirstPreExecuteService
+	case "pre_execute_container":
+		return PreExecuteContainer
+	case "pre_execute_service":
+		return PreExecuteService
+	case "post_execute_container":
+		return PostExecuteContainer
+	case "post_execute_service":
+		return PostExecuteService
+	case "first_post_execute_container":
+		return FirstPostExecuteContainer
+	case "first_post_execute_service":
+		return FirstPostExecuteService
 	default:
 		return Undefined
 	}
@@ -63,22 +63,22 @@ func (c WorkflowName) String() string {
 		return "pre_stop_container"
 	case PreDestroyContainer:
 		return "pre_destroy_container"
-	case FirstPreStartContainer:
-		return "first_pre_start_container"
-	case FirstPreStartService:
-		return "first_pre_start_service"
-	case PreStartContainer:
-		return "pre_start_container"
-	case PreStartService:
-		return "pre_start_service"
-	case PostStartContainer:
-		return "post_start_container"
-	case PostStartService:
-		return "post_start_service"
-	case FirstPostStartContainer:
-		return "first_post_start_container"
-	case FirstPostStartService:
-		return "first_post_start_service"
+	case FirstPreExecuteContainer:
+		return "first_pre_execute_container"
+	case FirstPreExecuteService:
+		return "first_pre_execute_service"
+	case PreExecuteContainer:
+		return "pre_execute_container"
+	case PreExecuteService:
+		return "pre_execute_service"
+	case PostExecuteContainer:
+		return "post_execute_container"
+	case PostExecuteService:
+		return "post_execute_service"
+	case FirstPostExecuteContainer:
+		return "first_post_execute_container"
+	case FirstPostExecuteService:
+		return "first_post_execute_service"
 	default:
 		return "unknown"
 	}
@@ -86,7 +86,7 @@ func (c WorkflowName) String() string {
 
 func (c WorkflowName) IsServiceWorkflow() bool {
 	switch c {
-	case FirstPreStartService, PreStartService, PostStartService, FirstPostStartService:
+	case FirstPreExecuteService, PreExecuteService, PostExecuteService, FirstPostExecuteService:
 		return true
 	default:
 		return false
@@ -95,7 +95,7 @@ func (c WorkflowName) IsServiceWorkflow() bool {
 
 func (c WorkflowName) IsFirstContainerWorkflow() bool {
 	switch c {
-	case FirstPreStartContainer, FirstPostStartContainer:
+	case FirstPreExecuteContainer, FirstPostExecuteContainer:
 		return true
 	default:
 		return false

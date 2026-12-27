@@ -52,7 +52,7 @@ type WorkflowGuardTestSuite struct {
 
 func (t *WorkflowGuardTestSuite) SetupTest() {
 	t.mockProject = &compose.MockProject{}
-	t.mockProject.On("GetMaxWorkflowTimeout", "first_pre_start_container").Return(30 * time.Second)
+	t.mockProject.On("GetMaxWorkflowTimeout", "first_pre_execute_container").Return(30 * time.Second)
 
 	t.mockLogHandler = &logging.MockHandler{}
 	t.mockLogger = slog.New(t.mockLogHandler)
@@ -77,7 +77,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowCompleteOrSkippedEvents() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
-		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
+		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1", "test_container2"},
 	)
 
@@ -86,7 +86,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowCompleteOrSkippedEvents() {
 			ServiceName:       "test-service",
 			ContainerName:     "container1",
 			FullContainerName: "test_container1",
-			WorkflowName:      workflowcommon.FirstPreStartContainer,
+			WorkflowName:      workflowcommon.FirstPreExecuteContainer,
 		},
 		Successful: true,
 	})
@@ -96,13 +96,13 @@ func (t *WorkflowGuardTestSuite) TestWorkflowCompleteOrSkippedEvents() {
 			ServiceName:       "test-service",
 			ContainerName:     "container2",
 			FullContainerName: "test_container2",
-			WorkflowName:      workflowcommon.FirstPreStartContainer,
+			WorkflowName:      workflowcommon.FirstPreExecuteContainer,
 		},
 		Successful: true,
 	})
 
 	err := guard.Wait(func(_ string, guardCallback func(name workflowcommon.WorkflowName) error) error {
-		return guardCallback(workflowcommon.FirstPreStartContainer)
+		return guardCallback(workflowcommon.FirstPreExecuteContainer)
 	})
 
 	t.NoError(err)
@@ -114,7 +114,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedEventType() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
-		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
+		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
 
@@ -123,7 +123,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedEventType() {
 			ServiceName:       "test-service",
 			ContainerName:     "container1",
 			FullContainerName: "test_container1",
-			WorkflowName:      workflowcommon.PreStartContainer,
+			WorkflowName:      workflowcommon.PreExecuteContainer,
 		},
 	})
 
@@ -134,18 +134,18 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedWorkflow() {
 	t.mockLogHandler.On("Enabled", context.Background(), mock.Anything).Return(true)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
-		return recordMatches(record, "Received event completed", map[string]string{"workflow": "pre_start_container", "container": "test_container1"})
+		return recordMatches(record, "Received event completed", map[string]string{"workflow": "pre_execute_container", "container": "test_container1"})
 	})).Return(nil)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
-		return recordMatches(record, "Workflow not registered for workflow guard", map[string]string{"workflow": "pre_start_container"})
+		return recordMatches(record, "Workflow not registered for workflow guard", map[string]string{"workflow": "pre_execute_container"})
 	})).Return(nil)
 
 	guard := NewWorkflowGuard(
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
-		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
+		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
 
@@ -154,7 +154,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedWorkflow() {
 			ServiceName:       "test-service",
 			ContainerName:     "container1",
 			FullContainerName: "test_container1",
-			WorkflowName:      workflowcommon.PreStartContainer,
+			WorkflowName:      workflowcommon.PreExecuteContainer,
 		},
 		Successful: true,
 	})
@@ -166,7 +166,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedContainer() {
 	t.mockLogHandler.On("Enabled", context.Background(), mock.Anything).Return(true)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
-		return recordMatches(record, "Received event completed", map[string]string{"workflow": "first_pre_start_container", "container": "test_container2"})
+		return recordMatches(record, "Received event completed", map[string]string{"workflow": "first_pre_execute_container", "container": "test_container2"})
 	})).Return(nil)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
@@ -177,7 +177,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedContainer() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
-		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
+		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
 
@@ -186,7 +186,7 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedContainer() {
 			ServiceName:       "test-service",
 			ContainerName:     "container2",
 			FullContainerName: "test_container2",
-			WorkflowName:      workflowcommon.FirstPreStartContainer,
+			WorkflowName:      workflowcommon.FirstPreExecuteContainer,
 		},
 		Successful: true,
 	})
@@ -198,29 +198,29 @@ func (t *WorkflowGuardTestSuite) TestWaitWithUnrecognisedWorkflow() {
 	t.mockLogHandler.On("Enabled", context.Background(), mock.Anything).Return(true)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
-		return recordMatches(record, "Cannot wait for workflow to complete as this is not mapped", map[string]string{"workflow": "pre_start_container"})
+		return recordMatches(record, "Cannot wait for workflow to complete as this is not mapped", map[string]string{"workflow": "pre_execute_container"})
 	})).Return(nil)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
-		return recordMatches(record, "Error waiting for container", map[string]string{"container": "test_container1", "error": "unrecognised workflow pre_start_container"})
+		return recordMatches(record, "Error waiting for container", map[string]string{"container": "test_container1", "error": "unrecognised workflow pre_execute_container"})
 	})).Return(nil)
 
 	t.mockLogHandler.On("Handle", context.Background(), mock.MatchedBy(func(record slog.Record) bool {
-		return recordMatches(record, "Encountered errors while waiting for containers", map[string]string{"count": "1", "errors": "[unrecognised workflow pre_start_container]"})
+		return recordMatches(record, "Encountered errors while waiting for containers", map[string]string{"count": "1", "errors": "[unrecognised workflow pre_execute_container]"})
 	})).Return(nil)
 
 	guard := NewWorkflowGuard(
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
-		[]workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer},
+		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
 
 	err := guard.Wait(func(_ string, guardCallback func(name workflowcommon.WorkflowName) error) error {
-		return guardCallback(workflowcommon.PreStartContainer)
+		return guardCallback(workflowcommon.PreExecuteContainer)
 	})
 
 	t.ErrorContains(err, "encountered errors while waiting for containers")
-	t.ErrorContains(err, "[unrecognised workflow pre_start_container]")
+	t.ErrorContains(err, "[unrecognised workflow pre_execute_container]")
 }

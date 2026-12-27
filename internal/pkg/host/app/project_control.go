@@ -172,14 +172,14 @@ func (t *ProjectControl) internalStart() error {
 	}
 
 	workflowNames := []workflowcommon.WorkflowName{
-		workflowcommon.FirstPreStartContainer,
-		workflowcommon.FirstPreStartService,
-		workflowcommon.PreStartContainer,
-		workflowcommon.PreStartService,
-		workflowcommon.PostStartContainer,
-		workflowcommon.PostStartService,
-		workflowcommon.FirstPostStartContainer,
-		workflowcommon.FirstPostStartService,
+		workflowcommon.FirstPreExecuteContainer,
+		workflowcommon.FirstPreExecuteService,
+		workflowcommon.PreExecuteContainer,
+		workflowcommon.PreExecuteService,
+		workflowcommon.PostExecuteContainer,
+		workflowcommon.PostExecuteService,
+		workflowcommon.FirstPostExecuteContainer,
+		workflowcommon.FirstPostExecuteService,
 	}
 
 	guard := t.workflowGuardFactory.Build(workflowNames, containerNames)

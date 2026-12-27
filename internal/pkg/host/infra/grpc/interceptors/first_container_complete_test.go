@@ -12,18 +12,18 @@ import (
 	grpc_mock "github.com/spaulg/solo/test/mocks/grpc"
 )
 
-func TestFirstPreStartCompleteTestSuite(t *testing.T) {
-	suite.Run(t, new(FirstPreStartCompleteTestSuite))
+func TestFirstPreExecuteCompleteTestSuite(t *testing.T) {
+	suite.Run(t, new(FirstPreExecuteCompleteTestSuite))
 }
 
-type FirstPreStartCompleteTestSuite struct {
+type FirstPreExecuteCompleteTestSuite struct {
 	suite.Suite
 }
 
-func (t *FirstPreStartCompleteTestSuite) TestSuccessfulFirstPreStartCompleteUnaryInterceptor() {
-	expectedFirstPreStartComplete := "true"
+func (t *FirstPreExecuteCompleteTestSuite) TestSuccessfulFirstPreExecuteCompleteUnaryInterceptor() {
+	expectedFirstPreExecuteComplete := "true"
 	md := metadata.MD{}
-	md.Set(workflowcommon.FirstPreStartContainer.String()+"_complete", expectedFirstPreStartComplete)
+	md.Set(workflowcommon.FirstPreExecuteContainer.String()+"_complete", expectedFirstPreExecuteComplete)
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
 	info := &grpc.UnaryServerInfo{}
@@ -32,10 +32,10 @@ func (t *FirstPreStartCompleteTestSuite) TestSuccessfulFirstPreStartCompleteUnar
 
 	interceptor := NewFirstContainerCompleteInterceptor()
 	result, err := interceptor.FirstContainerCompleteUnaryInterceptor(ctx, req, info, func(ctx context.Context, _ any) (any, error) {
-		firstPreStartComplete, ok := ctx.Value(FirstContainerComplete(workflowcommon.FirstPreStartContainer)).(string)
+		firstPreExecuteComplete, ok := ctx.Value(FirstContainerComplete(workflowcommon.FirstPreExecuteContainer)).(string)
 
 		t.True(ok)
-		t.Equal(expectedFirstPreStartComplete, firstPreStartComplete)
+		t.Equal(expectedFirstPreExecuteComplete, firstPreExecuteComplete)
 
 		return expectedResult, nil
 	})
@@ -44,7 +44,7 @@ func (t *FirstPreStartCompleteTestSuite) TestSuccessfulFirstPreStartCompleteUnar
 	t.NoError(err)
 }
 
-func (t *FirstPreStartCompleteTestSuite) TestFirstPreStartCompleteUnaryInterceptorWithMetadataLoadError() {
+func (t *FirstPreExecuteCompleteTestSuite) TestFirstPreExecuteCompleteUnaryInterceptorWithMetadataLoadError() {
 	ctx := context.Background()
 
 	info := &grpc.UnaryServerInfo{}
@@ -59,10 +59,10 @@ func (t *FirstPreStartCompleteTestSuite) TestFirstPreStartCompleteUnaryIntercept
 	t.ErrorContains(err, "failed to load metadata from incoming context")
 }
 
-func (t *FirstPreStartCompleteTestSuite) TestSuccessfulFirstPreStartCompleteStreamInterceptor() {
-	expectedFirstPreStartComplete := "true"
+func (t *FirstPreExecuteCompleteTestSuite) TestSuccessfulFirstPreExecuteCompleteStreamInterceptor() {
+	expectedFirstPreExecuteComplete := "true"
 	md := metadata.MD{}
-	md.Set(workflowcommon.FirstPreStartContainer.String()+"_complete", expectedFirstPreStartComplete)
+	md.Set(workflowcommon.FirstPreExecuteContainer.String()+"_complete", expectedFirstPreExecuteComplete)
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
 	info := &grpc.StreamServerInfo{}
@@ -73,10 +73,10 @@ func (t *FirstPreStartCompleteTestSuite) TestSuccessfulFirstPreStartCompleteStre
 
 	interceptor := NewFirstContainerCompleteInterceptor()
 	err := interceptor.FirstContainerCompleteStreamInterceptor(srv, ss, info, func(_ any, stream grpc.ServerStream) error {
-		firstPreStartComplete, ok := stream.Context().Value(FirstContainerComplete(workflowcommon.FirstPreStartContainer)).(string)
+		firstPreExecuteComplete, ok := stream.Context().Value(FirstContainerComplete(workflowcommon.FirstPreExecuteContainer)).(string)
 
 		t.True(ok)
-		t.Equal(expectedFirstPreStartComplete, firstPreStartComplete)
+		t.Equal(expectedFirstPreExecuteComplete, firstPreExecuteComplete)
 
 		return nil
 	})
@@ -85,7 +85,7 @@ func (t *FirstPreStartCompleteTestSuite) TestSuccessfulFirstPreStartCompleteStre
 	ss.AssertExpectations(t.T())
 }
 
-func (t *FirstPreStartCompleteTestSuite) TestFirstPreStartCompleteStreamInterceptorWithMetadataLoadError() {
+func (t *FirstPreExecuteCompleteTestSuite) TestFirstPreExecuteCompleteStreamInterceptorWithMetadataLoadError() {
 	ctx := context.Background()
 
 	info := &grpc.StreamServerInfo{}

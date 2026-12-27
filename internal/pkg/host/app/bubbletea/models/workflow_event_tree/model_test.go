@@ -34,8 +34,8 @@ func (t *WorkflowEventTreeModelTestSuite) SetupTest() {
 	containerStepMapRepository := repository.NewJSONFileRepository[domain.ContainerStepMap]()
 
 	for workflowName, prefix := range map[string]string{
-		"first_pre_start_container": "early",
-		"pre_start_container":       "late",
+		"first_pre_execute_container": "early",
+		"pre_execute_container":       "late",
 	} {
 		stepMap := domain.NewWorkflowContainerStepMap()
 		for i := 1; i <= containerCount; i++ {
@@ -101,9 +101,9 @@ func (t *WorkflowEventTreeModelTestSuite) walk(model tea.Model, code rune, heigh
 func (t *WorkflowEventTreeModelTestSuite) TestView_ShowsWholeTreeWhenItFits() {
 	content := strings.Join(t.lines(t.newModel(40, 30)), "\n")
 
-	t.Contains(content, "first_pre_start_container")
+	t.Contains(content, "first_pre_execute_container")
 	t.Contains(content, "early-1")
-	t.Contains(content, "pre_start_container")
+	t.Contains(content, "pre_execute_container")
 	t.Contains(content, "late-6")
 }
 
@@ -117,7 +117,7 @@ func (t *WorkflowEventTreeModelTestSuite) TestView_KeepsSelectionVisible() {
 
 	t.Len(visited, containerCount*2-1)
 	t.Equal("early-1", visited[len(visited)-1])
-	t.Contains(strings.Join(t.lines(model), "\n"), "first_pre_start_container")
+	t.Contains(strings.Join(t.lines(model), "\n"), "first_pre_execute_container")
 }
 
 func (t *WorkflowEventTreeModelTestSuite) TestView_KeepsSelectionVisibleWhenNamesWrap() {

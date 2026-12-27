@@ -30,7 +30,7 @@ type WorkflowGuardFactoryTestSuite struct {
 
 func (t *WorkflowGuardFactoryTestSuite) SetupTest() {
 	t.mockProject = &compose.MockProject{}
-	t.mockProject.On("GetMaxWorkflowTimeout", "first_pre_start_container").Return(30 * time.Second)
+	t.mockProject.On("GetMaxWorkflowTimeout", "first_pre_execute_container").Return(30 * time.Second)
 
 	t.mockLogHandler = &logging.MockHandler{}
 	t.mockLogger = slog.New(t.mockLogHandler)
@@ -48,7 +48,7 @@ func (t *WorkflowGuardFactoryTestSuite) SetupTest() {
 }
 
 func (t *WorkflowGuardFactoryTestSuite) TestBuild() {
-	workflowNames := []workflowcommon.WorkflowName{workflowcommon.FirstPreStartContainer, workflowcommon.PreStartContainer, workflowcommon.PostStartContainer}
+	workflowNames := []workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer, workflowcommon.PreExecuteContainer, workflowcommon.PostExecuteContainer}
 	containerNames := []string{"container1", "container2"}
 
 	workflowGuardFactory := NewWorkflowGuardFactory(t.mockLogger, t.mockConfig, t.mockProject)
