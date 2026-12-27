@@ -50,19 +50,19 @@ func NewProjectControl(
 }
 
 func (t *ProjectControl) Start() error {
-	return t.auditor.RecordExecutionEvent(func() error {
+	return t.record(func() error {
 		return t.internalStart()
 	})
 }
 
 func (t *ProjectControl) Stop() error {
-	return t.auditor.RecordExecutionEvent(func() error {
+	return t.record(func() error {
 		return t.internalStop()
 	})
 }
 
 func (t *ProjectControl) Restart() error {
-	return t.auditor.RecordExecutionEvent(func() error {
+	return t.record(func() error {
 		res := t.internalStop()
 		if res != nil {
 			return res
@@ -73,13 +73,13 @@ func (t *ProjectControl) Restart() error {
 }
 
 func (t *ProjectControl) Rebuild() error {
-	return t.auditor.RecordExecutionEvent(func() error {
+	return t.record(func() error {
 		return t.internalRebuild()
 	})
 }
 
 func (t *ProjectControl) Destroy() error {
-	return t.auditor.RecordExecutionEvent(func() error {
+	return t.record(func() error {
 		res := t.internalDestroy()
 		if res != nil {
 			return res
@@ -100,6 +100,19 @@ func (t *ProjectControl) Clean(purgeStateDirectory bool) error {
 	}
 
 	return t.internalClean(purgeStateDirectory)
+}
+
+// record runs a command as a recorded command. All events are delivered before the
+// command's result is recorded, so that none are lost, including when it fails.
+func (t *ProjectControl) record(command func() error) error {
+	return t.auditor.RecordExecutionEvent(func() error {
+		defer func() {
+			t.soloCtx.Logger.Debug("Waiting for all remaining events to be delivered")
+			t.eventManager.Wait()
+		}()
+
+		return command()
+	})
 }
 
 func (t *ProjectControl) internalStart() error {
@@ -195,10 +208,6 @@ func (t *ProjectControl) internalStart() error {
 		return fmt.Errorf("error waiting for services to complete workflows: %w", err)
 	}
 
-	// Wait for all events to be delivered
-	t.soloCtx.Logger.Debug("Waiting for all remaining events to be delivered")
-	t.eventManager.Wait()
-
 	t.soloCtx.Logger.Debug("Finished starting all services successfully")
 	return nil
 }
@@ -261,9 +270,6 @@ func (t *ProjectControl) internalStop() error {
 	if err := orchestrator.ComposeStop(t.soloCtx.Project.Services().ExclusiveServiceNames()); err != nil {
 		return fmt.Errorf("failed to stop services: %w", err)
 	}
-
-	// Wait for all events to be delivered
-	t.eventManager.Wait()
 
 	return nil
 }

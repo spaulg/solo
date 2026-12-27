@@ -4,12 +4,14 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
+	"github.com/spaulg/solo/internal/pkg/host/app/project"
 	domain2 "github.com/spaulg/solo/internal/pkg/host/domain"
 	config2 "github.com/spaulg/solo/internal/pkg/host/domain/config"
 	container_types "github.com/spaulg/solo/internal/pkg/host/infra/container"
@@ -52,6 +54,8 @@ func (t *ProjectControlTestSuite) SetupTest() {
 	t.mockOrchestratorFactory = &container.MockOrchestratorFactory{}
 	t.mockGrpcServerFactory = &grpc.MockGRPCServerFactory{}
 	t.mockWorkflowManager = &events.MockEventManager{}
+	t.mockWorkflowManager.On("Wait").Return().Maybe()
+
 	t.mockOrchestrator = &container.MockOrchestrator{}
 	t.mockProject = &compose.MockProject{}
 	t.mockGrpcServer = &grpc.MockAsynchronousServer{}
@@ -65,6 +69,9 @@ func (t *ProjectControlTestSuite) SetupTest() {
 
 	t.mockLogHandler = &logging.MockHandler{}
 	t.mockLogHandler.On("Enabled", mock.Anything, mock.Anything).Return(true)
+	t.mockLogHandler.On("Handle", mock.Anything, mock.MatchedBy(func(record slog.Record) bool {
+		return record.Message == "Waiting for all remaining events to be delivered"
+	})).Return(nil).Maybe()
 
 	t.soloCtx = &context.CliContext{
 		Project: t.mockProject,
@@ -530,12 +537,6 @@ func (t *ProjectControlTestSuite) TestStart_Succeeds() {
 
 	t.mockOrchestrator.On("ComposeUp", serviceNames).Return(nil)
 
-	t.mockWorkflowManager.On("Wait").Return(nil)
-
-	t.mockLogHandler.On("Handle", mock.Anything, mock.MatchedBy(func(record slog.Record) bool {
-		return record.Message == "Waiting for all remaining events to be delivered"
-	})).Return(nil)
-
 	t.mockLogHandler.On("Handle", mock.Anything, mock.MatchedBy(func(record slog.Record) bool {
 		return record.Message == "Finished starting all services successfully"
 	})).Return(nil)
@@ -561,6 +562,7 @@ func (t *ProjectControlTestSuite) TestStart_Succeeds() {
 	t.mockGrpcServer.AssertExpectations(t.T())
 	t.mockWorkflowGuardFactory.AssertExpectations(t.T())
 	t.mockWorkflowManager.AssertExpectations(t.T())
+	t.mockWorkflowManager.AssertCalled(t.T(), "Wait")
 }
 
 func (t *ProjectControlTestSuite) TestStop_OrchestratorFactoryFails() {
@@ -945,7 +947,6 @@ func (t *ProjectControlTestSuite) TestStop_Succeeds() {
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
 
 	t.mockOrchestrator.On("ComposeStop", serviceNames).Return(nil)
-	t.mockWorkflowManager.On("Wait").Return(nil)
 
 	t.mockLogHandler.On("Handle", mock.Anything, mock.MatchedBy(func(record slog.Record) bool {
 		return record.Message == "Finished stopping all services successfully"
@@ -972,6 +973,7 @@ func (t *ProjectControlTestSuite) TestStop_Succeeds() {
 	t.mockGrpcServer.AssertExpectations(t.T())
 	t.mockWorkflowGuardFactory.AssertExpectations(t.T())
 	t.mockWorkflowManager.AssertExpectations(t.T())
+	t.mockWorkflowManager.AssertCalled(t.T(), "Wait")
 	t.mockWorkflowGuard.AssertExpectations(t.T())
 }
 
@@ -1353,7 +1355,6 @@ func (t *ProjectControlTestSuite) TestDestroy_Succeeds() {
 	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
 
 	t.mockOrchestrator.On("ComposeDown", serviceNames).Return(nil)
-	t.mockWorkflowManager.On("Wait").Return(nil)
 
 	t.mockLogHandler.On("Handle", mock.Anything, mock.MatchedBy(func(record slog.Record) bool {
 		return record.Message == "Finished destroying all services successfully"
@@ -1379,5 +1380,158 @@ func (t *ProjectControlTestSuite) TestDestroy_Succeeds() {
 	t.mockGrpcServer.AssertExpectations(t.T())
 	t.mockWorkflowGuardFactory.AssertExpectations(t.T())
 	t.mockWorkflowManager.AssertExpectations(t.T())
+	t.mockWorkflowManager.AssertCalled(t.T(), "Wait")
 	t.mockWorkflowGuard.AssertExpectations(t.T())
+}
+
+// sequenceAuditor notes when a recorded callback starts and returns.
+type sequenceAuditor struct {
+	audit.MockAuditor
+
+	sequence *[]string
+}
+
+func (t *sequenceAuditor) RecordExecutionEvent(callback func() error) error {
+	*t.sequence = append(*t.sequence, "callback started")
+	err := callback()
+	*t.sequence = append(*t.sequence, "callback returned")
+
+	return err
+}
+
+// newSequencedProjectControl returns a ProjectControl for a real project with one
+// service, and the sequence in which its commands are recorded, the server is
+// stopped and events are drained.
+func (t *ProjectControlTestSuite) newSequencedProjectControl(
+	servicesStatus *container_types.ServiceStatus,
+) (*ProjectControl, *[]string) {
+	composeYml := []byte("name: test\nservices:\n  test_server:\n    image: test\n")
+	projectDirectory := t.T().TempDir()
+	stateDirectory := filepath.Join(projectDirectory, ".solo")
+
+	t.Require().NoError(os.Mkdir(stateDirectory, 0700))
+	t.Require().NoError(os.WriteFile(filepath.Join(projectDirectory, "solo.yml"), composeYml, 0600))
+	t.Require().NoError(os.WriteFile(filepath.Join(stateDirectory, "docker-compose.yml"), composeYml, 0600))
+
+	t.soloCtx.Config.StateDirectoryName = ".solo"
+
+	loadedProject, err := project.FindProject(projectDirectory, t.soloCtx.Config, []string{})
+	t.Require().NoError(err)
+	t.soloCtx.Project = loadedProject
+
+	sequence := &[]string{}
+
+	t.mockWorkflowManager = &events.MockEventManager{}
+	t.mockWorkflowManager.On("Subscribe", mock.Anything)
+	t.mockWorkflowManager.On("Unsubscribe", mock.Anything)
+	t.mockWorkflowManager.On("Wait").Run(func(_ mock.Arguments) {
+		*sequence = append(*sequence, "events drained")
+	}).Return()
+
+	t.mockGrpcServerFactory.On("Build", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(t.mockGrpcServer, nil)
+	t.mockGrpcServer.On("Start").Return(nil)
+	t.mockGrpcServer.On("Stop").Run(func(_ mock.Arguments) {
+		*sequence = append(*sequence, "server stopped")
+	}).Return()
+
+	t.mockOrchestrator.On("ServicesStatus", mock.Anything).Return(servicesStatus, nil)
+	t.mockOrchestrator.On("ExportComposeConfiguration", mock.Anything, mock.Anything).Return(composeYml, nil)
+	t.mockOrchestrator.On("ComposeUp", mock.Anything).Return(nil)
+	t.mockOrchestrator.On("ComposeStop", mock.Anything).Return(nil)
+	t.mockOrchestrator.On("ComposeDown", mock.Anything).Return(nil)
+	t.mockLogHandler.On("Handle", mock.Anything, mock.Anything).Return(nil)
+
+	return NewProjectControl(
+		t.soloCtx,
+		t.mockWorkflowManager,
+		t.mockOrchestratorFactory,
+		t.mockGrpcServerFactory,
+		t.mockWorkflowGuardFactory,
+		&sequenceAuditor{sequence: sequence},
+		t.mockWorkflowExecTraceRepository,
+	), sequence
+}
+
+// assertDrainedLast checks that a command was recorded once, and that draining
+// events was the last thing it did.
+func (t *ProjectControlTestSuite) assertDrainedLast(sequence []string) {
+	t.Require().GreaterOrEqual(len(sequence), 3, "%v", sequence)
+	t.Equal("callback started", sequence[0])
+	t.Equal([]string{"events drained", "callback returned"}, sequence[len(sequence)-2:])
+	t.NotContains(sequence[1:len(sequence)-1], "callback started")
+}
+
+func (t *ProjectControlTestSuite) assertDrainedOnSuccess(command func(projectControl *ProjectControl) error) {
+	t.mockOrchestratorFactory.On("Build").Return(t.mockOrchestrator, nil)
+	projectControl, sequence := t.newSequencedProjectControl(&container_types.ServiceStatus{})
+
+	t.NoError(command(projectControl))
+	t.assertDrainedLast(*sequence)
+}
+
+func (t *ProjectControlTestSuite) assertDrainedOnFailure(command func(projectControl *ProjectControl) error) {
+	t.mockOrchestratorFactory.On("Build").Return(nil, errors.New("mock orchestrator build error"))
+	projectControl, sequence := t.newSequencedProjectControl(&container_types.ServiceStatus{})
+
+	t.ErrorContains(command(projectControl), "mock orchestrator build error")
+	t.assertDrainedLast(*sequence)
+}
+
+func (t *ProjectControlTestSuite) TestStart_DrainsEventsOnSuccess() {
+	t.assertDrainedOnSuccess((*ProjectControl).Start)
+}
+
+func (t *ProjectControlTestSuite) TestStart_DrainsEventsOnFailure() {
+	t.assertDrainedOnFailure((*ProjectControl).Start)
+}
+
+func (t *ProjectControlTestSuite) TestStop_DrainsEventsOnSuccess() {
+	t.assertDrainedOnSuccess((*ProjectControl).Stop)
+}
+
+func (t *ProjectControlTestSuite) TestStop_DrainsEventsOnFailure() {
+	t.assertDrainedOnFailure((*ProjectControl).Stop)
+}
+
+func (t *ProjectControlTestSuite) TestRestart_DrainsEventsOnSuccess() {
+	t.assertDrainedOnSuccess((*ProjectControl).Restart)
+}
+
+func (t *ProjectControlTestSuite) TestRestart_DrainsEventsOnFailure() {
+	t.assertDrainedOnFailure((*ProjectControl).Restart)
+}
+
+func (t *ProjectControlTestSuite) TestRebuild_DrainsEventsOnSuccess() {
+	t.assertDrainedOnSuccess((*ProjectControl).Rebuild)
+}
+
+func (t *ProjectControlTestSuite) TestRebuild_DrainsEventsOnFailure() {
+	t.assertDrainedOnFailure((*ProjectControl).Rebuild)
+}
+
+func (t *ProjectControlTestSuite) TestDestroy_DrainsEventsOnSuccess() {
+	t.assertDrainedOnSuccess((*ProjectControl).Destroy)
+}
+
+func (t *ProjectControlTestSuite) TestDestroy_DrainsEventsOnFailure() {
+	t.assertDrainedOnFailure((*ProjectControl).Destroy)
+}
+
+func (t *ProjectControlTestSuite) TestStart_DrainsEventsAfterServerStops() {
+	t.mockOrchestratorFactory.On("Build").Return(t.mockOrchestrator, nil)
+	t.mockWorkflowGuardFactory.On("Build", mock.Anything, mock.Anything).Return(t.mockWorkflowGuard)
+	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(errors.New("mock guard wait error"))
+
+	projectControl, sequence := t.newSequencedProjectControl(&container_types.ServiceStatus{
+		NotRunningServices: []string{"test_server"},
+	})
+
+	t.ErrorContains(projectControl.Start(), "mock guard wait error")
+	t.Equal([]string{
+		"callback started",
+		"server stopped",
+		"events drained",
+		"callback returned",
+	}, *sequence)
 }

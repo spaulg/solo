@@ -78,6 +78,9 @@ func (t *AsynchronousServer) Start() error {
 
 		t.server = grpc.NewServer(
 			grpc.Creds(t.transportCredentials),
+			// Stop must not return while a handler can still publish events, or the
+			// last events of a command would be lost
+			grpc.WaitForHandlers(true),
 			grpc.ChainUnaryInterceptor(
 				serviceNameInterceptor.ServiceNameUnaryInterceptor,
 				firstPreExecuteCompleteInterceptor.FirstContainerCompleteUnaryInterceptor,
@@ -124,6 +127,8 @@ func (t *AsynchronousServer) writeHostFile() error {
 	if err != nil {
 		return fmt.Errorf("failed to open host file: %w", err)
 	}
+
+	defer hostFile.Close()
 
 	if _, err := hostFile.WriteString(hostname + ":" + strconv.Itoa(int(t.port))); err != nil {
 		return fmt.Errorf("failed to write to host file: %w", err)

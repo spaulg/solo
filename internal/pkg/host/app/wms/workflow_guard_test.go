@@ -3,6 +3,7 @@ package wms
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/config"
 	"github.com/spaulg/solo/test"
+	"github.com/spaulg/solo/test/mocks/host/app/events"
 	"github.com/spaulg/solo/test/mocks/host/domain/compose"
 	"github.com/spaulg/solo/test/mocks/logging"
 )
@@ -44,13 +46,15 @@ func TestWorkflowGuardTestSuite(t *testing.T) {
 type WorkflowGuardTestSuite struct {
 	suite.Suite
 
-	mockLogger     *slog.Logger
-	mockConfig     *domain.Config
-	mockProject    *compose.MockProject
-	mockLogHandler *logging.MockHandler
+	mockLogger       *slog.Logger
+	mockEventManager *events.MockEventManager
+	mockConfig       *domain.Config
+	mockProject      *compose.MockProject
+	mockLogHandler   *logging.MockHandler
 }
 
 func (t *WorkflowGuardTestSuite) SetupTest() {
+	t.mockEventManager = &events.MockEventManager{}
 	t.mockProject = &compose.MockProject{}
 	t.mockProject.On("GetMaxWorkflowTimeout", "first_pre_execute_container").Return(30 * time.Second)
 
@@ -77,6 +81,8 @@ func (t *WorkflowGuardTestSuite) TestWorkflowCompleteOrSkippedEvents() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
+		time.Now,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1", "test_container2"},
 	)
@@ -114,6 +120,8 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedEventType() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
+		time.Now,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
@@ -145,6 +153,8 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedWorkflow() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
+		time.Now,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
@@ -177,6 +187,8 @@ func (t *WorkflowGuardTestSuite) TestWorkflowEventWithUnrecognisedContainer() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
+		time.Now,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
@@ -213,6 +225,8 @@ func (t *WorkflowGuardTestSuite) TestWaitWithUnrecognisedWorkflow() {
 		t.mockLogger,
 		t.mockConfig,
 		t.mockProject,
+		t.mockEventManager,
+		time.Now,
 		[]workflowcommon.WorkflowName{workflowcommon.FirstPreExecuteContainer},
 		[]string{"test_container1"},
 	)
@@ -223,4 +237,103 @@ func (t *WorkflowGuardTestSuite) TestWaitWithUnrecognisedWorkflow() {
 
 	t.ErrorContains(err, "encountered errors while waiting for containers")
 	t.ErrorContains(err, "[unrecognised workflow pre_execute_container]")
+}
+
+// newTimeoutGuard returns a guard for pre_execute_container, which times out after
+// the given duration, and a function that returns the events the guard has published.
+func (t *WorkflowGuardTestSuite) newTimeoutGuard(
+	timeout time.Duration,
+	now time.Time,
+	containers ...string,
+) (*WorkflowGuard, func() []any) {
+	t.mockLogHandler.On("Enabled", context.Background(), mock.Anything).Return(true)
+	t.mockLogHandler.On("Handle", context.Background(), mock.Anything).Return(nil)
+	t.mockProject.On("GetMaxWorkflowTimeout", "pre_execute_container").Return(timeout)
+	t.mockProject.On("Name").Return("test_project")
+
+	var lock sync.Mutex
+	var published []any
+
+	t.mockEventManager.On("Publish", mock.Anything).Run(func(args mock.Arguments) {
+		lock.Lock()
+		defer lock.Unlock()
+
+		published = append(published, args.Get(0))
+	}).Return()
+
+	guard := NewWorkflowGuard(
+		t.mockLogger,
+		t.mockConfig,
+		t.mockProject,
+		t.mockEventManager,
+		func() time.Time { return now },
+		[]workflowcommon.WorkflowName{workflowcommon.PreExecuteContainer},
+		containers,
+	)
+
+	return guard, func() []any {
+		lock.Lock()
+		defer lock.Unlock()
+
+		return published
+	}
+}
+
+func (t *WorkflowGuardTestSuite) waitForPreExecute(guard *WorkflowGuard) error {
+	return guard.Wait(func(_ string, guardCallback func(name workflowcommon.WorkflowName) error) error {
+		return guardCallback(workflowcommon.PreExecuteContainer)
+	})
+}
+
+func (t *WorkflowGuardTestSuite) TestWait_TimeoutPublishesTimedOutEvent() {
+	now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+
+	// The first container has started the workflow and the others have never reported
+	guard, published := t.newTimeoutGuard(10*time.Millisecond, now, "test_project-php-1", "test_project-php-2", "custom_name")
+	guard.Publish(&wf.StartedEvent{
+		BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			WorkflowName:      workflowcommon.PreExecuteContainer,
+			FullContainerName: "test_project-php-1",
+		},
+	})
+
+	err := t.waitForPreExecute(guard)
+
+	t.EqualError(err, "encountered errors while waiting for containers: "+
+		"[provisioning timer expired provisioning timer expired provisioning timer expired]")
+
+	t.ElementsMatch([]any{
+		&wf.TimedOutEvent{BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			OccurredAt:        now,
+			ContainerName:     "php-1",
+			FullContainerName: "test_project-php-1",
+			WorkflowName:      workflowcommon.PreExecuteContainer,
+		}},
+		&wf.TimedOutEvent{BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			OccurredAt:        now,
+			ContainerName:     "php-2",
+			FullContainerName: "test_project-php-2",
+			WorkflowName:      workflowcommon.PreExecuteContainer,
+		}},
+		&wf.TimedOutEvent{BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			OccurredAt:        now,
+			ContainerName:     "custom_name",
+			FullContainerName: "custom_name",
+			WorkflowName:      workflowcommon.PreExecuteContainer,
+		}},
+	}, published())
+}
+
+func (t *WorkflowGuardTestSuite) TestWait_CompletionInTimePublishesNothing() {
+	guard, published := t.newTimeoutGuard(30*time.Second, time.Now(), "test_project-php-1")
+	guard.Publish(&wf.CompleteEvent{
+		BaseWorkflowEvent: wf.BaseWorkflowEvent{
+			WorkflowName:      workflowcommon.PreExecuteContainer,
+			FullContainerName: "test_project-php-1",
+		},
+		Successful: true,
+	})
+
+	t.NoError(t.waitForPreExecute(guard))
+	t.Empty(published())
 }

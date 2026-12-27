@@ -26,7 +26,7 @@ A skipped workflow must still publish `SkippedEvent` and send the complete actio
 2. Trigger it: from `cmd/solo-entrypoint/subcommand/entrypoint.go` if it runs before the container command, or from `project_control_guards.go` through `trigger-event` otherwise.
 3. Add it to the `workflowNames` list for the lifecycle method in `project_control.go`, or the guard rejects it as unrecognised.
 
-The order of `WorkflowNames` is also the display order in the `wflogs` tree.
+`wflogs` shows workflows in the order in which they were recorded, not in the order of `WorkflowNames`.
 
 ## gRPC
 

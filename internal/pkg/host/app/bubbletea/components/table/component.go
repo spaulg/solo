@@ -144,26 +144,7 @@ func (t Component) Update(msg tea.Msg) (Component, tea.Cmd) {
 
 	switch m := msg.(type) {
 	case tea.KeyMsg:
-		rowChanged := false
-
-		switch {
-		case key.Matches(m, t.keyMap.LineUp):
-			rowChanged = t.selectPrevRow()
-		case key.Matches(m, t.keyMap.LineDown):
-			rowChanged = t.selectNextRow()
-		case key.Matches(m, t.keyMap.PageUp):
-			rowChanged = t.selectPrevPage()
-		case key.Matches(m, t.keyMap.PageDown):
-			rowChanged = t.selectNextPage()
-		case key.Matches(m, t.keyMap.Enter):
-			if t.rowSelectCallback != nil {
-				cmds = append(cmds, t.rowSelectCallback(t.selectedRow))
-			}
-		}
-
-		if rowChanged && t.rowChangeCallback != nil {
-			cmds = append(cmds, t.rowChangeCallback(t.selectedRow))
-		}
+		cmds = append(cmds, t.handleKey(m)...)
 
 	case SetComponentSizeMsg:
 		for columnID, width := range m.ColumnWidths {
@@ -175,7 +156,7 @@ func (t Component) Update(msg tea.Msg) (Component, tea.Cmd) {
 	case SetRowsMsg:
 		t.setRows(m.Rows)
 
-		if t.rowChangeCallback != nil {
+		if len(t.rows) > 0 && t.rowChangeCallback != nil {
 			cmds = append(cmds, t.rowChangeCallback(t.selectedRow))
 		}
 	}
@@ -187,6 +168,37 @@ func (t Component) Update(msg tea.Msg) (Component, tea.Cmd) {
 
 func (t Component) View() tea.View {
 	return tea.NewView(t.view)
+}
+
+func (t *Component) handleKey(m tea.KeyMsg) []tea.Cmd {
+	// Without rows there is nothing to select
+	if len(t.rows) == 0 {
+		return nil
+	}
+
+	var cmds []tea.Cmd
+	rowChanged := false
+
+	switch {
+	case key.Matches(m, t.keyMap.LineUp):
+		rowChanged = t.selectPrevRow()
+	case key.Matches(m, t.keyMap.LineDown):
+		rowChanged = t.selectNextRow()
+	case key.Matches(m, t.keyMap.PageUp):
+		rowChanged = t.selectPrevPage()
+	case key.Matches(m, t.keyMap.PageDown):
+		rowChanged = t.selectNextPage()
+	case key.Matches(m, t.keyMap.Enter):
+		if t.rowSelectCallback != nil {
+			cmds = append(cmds, t.rowSelectCallback(t.selectedRow))
+		}
+	}
+
+	if rowChanged && t.rowChangeCallback != nil {
+		cmds = append(cmds, t.rowChangeCallback(t.selectedRow))
+	}
+
+	return cmds
 }
 
 func (t *Component) setColumnWidth(columnID ColumnID, w int) *Component {
@@ -201,8 +213,12 @@ func (t *Component) setColumnWidth(columnID ColumnID, w int) *Component {
 func (t *Component) setRows(rows Rows) *Component {
 	t.dirty = true
 	t.rows = rows
-	t.selectedRow = rows[0].ID
+	t.selectedRow = ""
 	t.selectedIndex = 0
+
+	if len(rows) > 0 {
+		t.selectedRow = rows[0].ID
+	}
 
 	return t
 }

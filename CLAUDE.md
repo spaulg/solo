@@ -45,7 +45,9 @@ The host decides what runs: the container sends a workflow name, and the server 
 
 ### Events
 
-`WorkflowRunner` and the Docker orchestrator publish to `event_manager`, which delivers asynchronously through one buffered channel per subscriber. The subscribers are the auditor (persists step output for `solo wflogs`) and the workflow guard. `ProjectControl` calls `eventManager.Wait()` to drain events before returning.
+`WorkflowRunner`, `WorkflowGuard` (timeouts) and the Docker orchestrator publish to `event_manager`, which delivers asynchronously through one buffered channel per subscriber. The subscribers are the auditor and the workflow guard. `ProjectControl` calls `eventManager.Wait()` to drain events before the result of a recorded command is saved.
+
+For each recorded command (all lifecycle commands except `clean`), the auditor appends a timeline to `events.jsonl` in the command's audit directory, and writes step output to separate files. `domain.NewTimeline` interprets the timeline for `solo wflogs`; the rules for what is shown, and with which status, belong there and not in the UI.
 
 ### Project file and configuration
 

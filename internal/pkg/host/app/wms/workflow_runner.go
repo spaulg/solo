@@ -2,6 +2,7 @@ package wms
 
 import (
 	"fmt"
+	"time"
 
 	wf2 "github.com/spaulg/solo/internal/pkg/host/app/wms/wf"
 	domain2 "github.com/spaulg/solo/internal/pkg/host/domain"
@@ -14,6 +15,7 @@ type WorkflowRunner struct {
 	project         domain2.Project
 	eventManager    events.Manager
 	workflowFactory wf2.Factory
+	clock           func() time.Time
 }
 
 func NewWorkflowRunner(
@@ -21,12 +23,14 @@ func NewWorkflowRunner(
 	project domain2.Project,
 	eventManager events.Manager,
 	workflowFactory wf2.Factory,
+	clock func() time.Time,
 ) *WorkflowRunner {
 	return &WorkflowRunner{
 		config:          config,
 		project:         project,
 		eventManager:    eventManager,
 		workflowFactory: workflowFactory,
+		clock:           clock,
 	}
 }
 
@@ -41,13 +45,9 @@ func (t *WorkflowRunner) RunWorkflow(workflowSession wfsession.Session) error {
 
 	if hasServiceWorkflowRun || hasFirstContainerWorkflowRun {
 		t.eventManager.Publish(&wf2.SkippedEvent{
-			BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-				ServiceName:       workflowSession.GetServiceName(),
-				ContainerName:     workflowSession.GetContainerName(),
-				FullContainerName: workflowSession.GetFullContainerName(),
-				WorkflowName:      workflowSession.GetWorkflowName(),
-			},
-			Successful: true,
+			BaseWorkflowEvent: t.newBaseEvent(workflowSession),
+			Successful:        true,
+			HasSteps:          t.hasSteps(workflowSession),
 		})
 	} else {
 		workflowSuccess, err := t.handleRunWorkflow(workflowSession)
@@ -57,13 +57,8 @@ func (t *WorkflowRunner) RunWorkflow(workflowSession wfsession.Session) error {
 		}
 
 		t.eventManager.Publish(&wf2.CompleteEvent{
-			BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-				ServiceName:       workflowSession.GetServiceName(),
-				ContainerName:     workflowSession.GetContainerName(),
-				FullContainerName: workflowSession.GetFullContainerName(),
-				WorkflowName:      workflowSession.GetWorkflowName(),
-			},
-			Successful: workflowSuccess,
+			BaseWorkflowEvent: t.newBaseEvent(workflowSession),
+			Successful:        workflowSuccess,
 		})
 	}
 
@@ -74,12 +69,7 @@ func (t *WorkflowRunner) handleRunWorkflow(workflowSession wfsession.Session) (b
 	workflowSuccess := true
 
 	t.eventManager.Publish(&wf2.StartedEvent{
-		BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-			ServiceName:       workflowSession.GetServiceName(),
-			ContainerName:     workflowSession.GetContainerName(),
-			FullContainerName: workflowSession.GetFullContainerName(),
-			WorkflowName:      workflowSession.GetWorkflowName(),
-		},
+		BaseWorkflowEvent: t.newBaseEvent(workflowSession),
 	})
 
 	serviceWorkingDirectory, err := workflowSession.GetWorkingDirectory()
@@ -104,18 +94,13 @@ func (t *WorkflowRunner) handleRunWorkflow(workflowSession wfsession.Session) (b
 			err := step.Trigger(func() error {
 				// Trigger callback
 				t.eventManager.Publish(&wf2.StepStartedEvent{
-					BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-						ServiceName:       workflowSession.GetServiceName(),
-						ContainerName:     workflowSession.GetContainerName(),
-						FullContainerName: workflowSession.GetFullContainerName(),
-						WorkflowName:      workflowSession.GetWorkflowName(),
-					},
-					StepID:    step.GetID(),
-					Name:      step.GetName(),
-					Command:   step.GetCommand(),
-					Arguments: step.GetArguments(),
-					Cwd:       step.GetWorkingDirectory(),
-					Shell:     step.GetShell(),
+					BaseWorkflowEvent: t.newBaseEvent(workflowSession),
+					StepID:            step.GetID(),
+					Name:              step.GetName(),
+					Command:           step.GetCommand(),
+					Arguments:         step.GetArguments(),
+					Cwd:               step.GetWorkingDirectory(),
+					Shell:             step.GetShell(),
 				})
 
 				return workflowSession.RunCommand(&wfsession.RunCommandRequest{
@@ -131,33 +116,23 @@ func (t *WorkflowRunner) handleRunWorkflow(workflowSession wfsession.Session) (b
 				}
 
 				t.eventManager.Publish(&wf2.StepOutputEvent{
-					BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-						ServiceName:       workflowSession.GetServiceName(),
-						ContainerName:     workflowSession.GetContainerName(),
-						FullContainerName: workflowSession.GetFullContainerName(),
-						WorkflowName:      workflowSession.GetWorkflowName(),
-					},
-					StepID: step.GetID(),
-					Stdout: result.Stdout,
-					Stderr: result.Stderr,
+					BaseWorkflowEvent: t.newBaseEvent(workflowSession),
+					StepID:            step.GetID(),
+					Stdout:            result.Stdout,
+					Stderr:            result.Stderr,
 				})
 
 				return result.ExitCode, nil
 			}, func(exitCode uint8) error {
 				// Completion callback
 				t.eventManager.Publish(&wf2.StepCompleteEvent{
-					BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-						ServiceName:       workflowSession.GetServiceName(),
-						ContainerName:     workflowSession.GetContainerName(),
-						FullContainerName: workflowSession.GetFullContainerName(),
-						WorkflowName:      workflowSession.GetWorkflowName(),
-					},
-					StepID:    step.GetID(),
-					ExitCode:  exitCode,
-					Command:   step.GetCommand(),
-					Arguments: step.GetArguments(),
-					Cwd:       step.GetWorkingDirectory(),
-					Shell:     step.GetShell(),
+					BaseWorkflowEvent: t.newBaseEvent(workflowSession),
+					StepID:            step.GetID(),
+					ExitCode:          exitCode,
+					Command:           step.GetCommand(),
+					Arguments:         step.GetArguments(),
+					Cwd:               step.GetWorkingDirectory(),
+					Shell:             step.GetShell(),
 				})
 
 				if exitCode != 0 {
@@ -169,13 +144,8 @@ func (t *WorkflowRunner) handleRunWorkflow(workflowSession wfsession.Session) (b
 
 			if err != nil {
 				t.eventManager.Publish(&wf2.ErrorEvent{
-					BaseWorkflowEvent: wf2.BaseWorkflowEvent{
-						ServiceName:       workflowSession.GetServiceName(),
-						ContainerName:     workflowSession.GetContainerName(),
-						FullContainerName: workflowSession.GetFullContainerName(),
-						WorkflowName:      workflowSession.GetWorkflowName(),
-					},
-					Err: err,
+					BaseWorkflowEvent: t.newBaseEvent(workflowSession),
+					Err:               err,
 				})
 
 				return false, err
@@ -189,4 +159,23 @@ func (t *WorkflowRunner) handleRunWorkflow(workflowSession wfsession.Session) (b
 	}
 
 	return workflowSuccess, nil
+}
+
+// hasSteps reports whether the service defines steps for the workflow.
+func (t *WorkflowRunner) hasSteps(workflowSession wfsession.Session) bool {
+	service := t.project.Services().GetService(workflowSession.GetServiceName())
+	workflow := service.GetServiceWorkflow(workflowSession.GetWorkflowName().String())
+
+	return len(workflow.Steps()) > 0
+}
+
+// newBaseEvent returns the fields common to all events, for an event happening now.
+func (t *WorkflowRunner) newBaseEvent(workflowSession wfsession.Session) wf2.BaseWorkflowEvent {
+	return wf2.BaseWorkflowEvent{
+		OccurredAt:        t.clock(),
+		ServiceName:       workflowSession.GetServiceName(),
+		ContainerName:     workflowSession.GetContainerName(),
+		FullContainerName: workflowSession.GetFullContainerName(),
+		WorkflowName:      workflowSession.GetWorkflowName(),
+	}
 }

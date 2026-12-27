@@ -2,7 +2,9 @@ package wms
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
@@ -10,7 +12,9 @@ import (
 	commonworkflow "github.com/spaulg/solo/internal/pkg/common/domain/wms"
 	"github.com/spaulg/solo/internal/pkg/host/app/wms/wf"
 	"github.com/spaulg/solo/internal/pkg/host/domain"
+	compose_types "github.com/spaulg/solo/internal/pkg/host/domain/compose"
 	"github.com/spaulg/solo/internal/pkg/host/domain/config"
+	events2 "github.com/spaulg/solo/internal/pkg/host/domain/events"
 	"github.com/spaulg/solo/internal/pkg/host/infra/grpc/service_definitions/wfsession"
 	"github.com/spaulg/solo/test"
 	"github.com/spaulg/solo/test/mocks/host/app/events"
@@ -39,6 +43,16 @@ type WorkflowRunnerTestSuite struct {
 	hasServiceWorkflowRun        bool
 	hasServiceWorkflowRunError   error
 	hasFirstContainerWorkflowRun bool
+
+	// now is the time given by the runner's clock
+	now       time.Time
+	published []publishedEvent
+}
+
+type publishedEvent struct {
+	event events2.Event
+	// at is the time given by the runner's clock when the event was published
+	at time.Time
 }
 
 func (t *WorkflowRunnerTestSuite) SetupTest() {
@@ -66,11 +80,18 @@ func (t *WorkflowRunnerTestSuite) SetupTest() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	t.hasServiceWorkflowRun = false
 	t.hasServiceWorkflowRunError = nil
 	t.hasFirstContainerWorkflowRun = false
+	t.now = time.Time{}
+	t.published = nil
+}
+
+func (t *WorkflowRunnerTestSuite) clock() time.Time {
+	return t.now
 }
 
 func (t *WorkflowRunnerTestSuite) testWorkflowExecFor(wfName commonworkflow.WorkflowName, exitCode uint8) {
@@ -93,6 +114,8 @@ func (t *WorkflowRunnerTestSuite) testWorkflowExecFor(wfName commonworkflow.Work
 			},
 			Successful: true,
 		}).Return()
+
+		t.mockServiceWorkflow(wfName)
 
 		return
 	}
@@ -234,6 +257,7 @@ func (t *WorkflowRunnerTestSuite) TestServiceWorkflowRun() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -257,6 +281,7 @@ func (t *WorkflowRunnerTestSuite) TestContainerWorkflowRun() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -276,6 +301,7 @@ func (t *WorkflowRunnerTestSuite) TestFirstPreExecuteZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -295,6 +321,7 @@ func (t *WorkflowRunnerTestSuite) TestPreExecuteZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -314,6 +341,7 @@ func (t *WorkflowRunnerTestSuite) TestPostExecuteZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -333,6 +361,7 @@ func (t *WorkflowRunnerTestSuite) TestPreStopZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -352,6 +381,7 @@ func (t *WorkflowRunnerTestSuite) TestPreDestroyZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -371,6 +401,7 @@ func (t *WorkflowRunnerTestSuite) TestFirstPreExecuteNonZeroWorkflowStepTrigger(
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -391,6 +422,7 @@ func (t *WorkflowRunnerTestSuite) TestPreExecuteNonZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -410,6 +442,7 @@ func (t *WorkflowRunnerTestSuite) TestPostExecuteNonZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -429,6 +462,7 @@ func (t *WorkflowRunnerTestSuite) TestPreStopNonZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -448,6 +482,7 @@ func (t *WorkflowRunnerTestSuite) TestPreDestroyNonZeroWorkflowStepTrigger() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -563,6 +598,7 @@ func (t *WorkflowRunnerTestSuite) TestFirstPreExecuteRecvError() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -581,6 +617,7 @@ func (t *WorkflowRunnerTestSuite) TestPreExecuteRecvError() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -599,6 +636,7 @@ func (t *WorkflowRunnerTestSuite) TestPostExecuteRecvError() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -617,6 +655,7 @@ func (t *WorkflowRunnerTestSuite) TestPreStopRecvError() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -635,6 +674,7 @@ func (t *WorkflowRunnerTestSuite) TestPreDestroyRecvError() {
 		t.mockProject,
 		t.mockEventManager,
 		t.mockWorkflowFactory,
+		t.clock,
 	)
 
 	err := workflowService.RunWorkflow(t.workflowSession)
@@ -643,4 +683,172 @@ func (t *WorkflowRunnerTestSuite) TestPreDestroyRecvError() {
 	t.mockEventManager.AssertExpectations(t.T())
 	t.mockWorkflowFactory.AssertExpectations(t.T())
 	t.mockWorkflowOrchestrator.AssertExpectations(t.T())
+}
+
+// mockServiceWorkflow defines the steps of a workflow for the test service.
+func (t *WorkflowRunnerTestSuite) mockServiceWorkflow(wfName commonworkflow.WorkflowName, steps ...domain.WorkflowStep) {
+	mockServiceConfig := &compose.MockServiceConfig{}
+	mockServiceConfig.On("GetServiceWorkflow", wfName.String()).
+		Return(compose_types.NewServiceWorkflowConfig(steps, nil, nil))
+
+	mockServices := &compose.MockServices{}
+	mockServices.On("GetService", "test_service").Return(mockServiceConfig)
+
+	t.mockProject.On("Services").Return(mockServices)
+}
+
+// runRecorded runs a workflow with real steps, recording the events it publishes.
+func (t *WorkflowRunnerTestSuite) runRecorded(wfName commonworkflow.WorkflowName) error {
+	t.now = time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+
+	t.workflowSession.On("GetServiceName").Return("test_service")
+	t.workflowSession.On("GetContainerName").Return("service-1")
+	t.workflowSession.On("GetFullContainerName").Return("test_service-1")
+	t.workflowSession.On("GetWorkflowName").Return(wfName)
+	t.workflowSession.On("GetWorkingDirectory").Run(t.advanceClock).Return("/", nil)
+	t.workflowSession.On("HasServiceWorkflowRun", "test_service").Return(t.hasServiceWorkflowRun, nil)
+	t.workflowSession.On("HasFirstContainerWorkflowRun").Return(t.hasFirstContainerWorkflowRun)
+	t.workflowSession.On("RunCommand", mock.Anything).Run(t.advanceClock).Return(nil)
+	t.workflowSession.On("MarkCompletion").Return(nil)
+
+	t.mockEventManager.On("Publish", mock.Anything).Run(func(args mock.Arguments) {
+		t.published = append(t.published, publishedEvent{event: args.Get(0), at: t.now})
+	}).Return()
+
+	workflowRunner := NewWorkflowRunner(
+		t.mockConfig,
+		t.mockProject,
+		t.mockEventManager,
+		NewWorkflowFactory(),
+		t.clock,
+	)
+
+	return workflowRunner.RunWorkflow(t.workflowSession)
+}
+
+func (t *WorkflowRunnerTestSuite) advanceClock(_ mock.Arguments) {
+	t.now = t.now.Add(time.Second)
+}
+
+func (t *WorkflowRunnerTestSuite) publishedTypes() []string {
+	types := make([]string, 0, len(t.published))
+	for _, published := range t.published {
+		types = append(types, fmt.Sprintf("%T", published.event))
+	}
+
+	return types
+}
+
+func (t *WorkflowRunnerTestSuite) assertPublishedTimes() {
+	for _, published := range t.published {
+		var occurredAt time.Time
+
+		switch e := published.event.(type) {
+		case *wf.StartedEvent:
+			occurredAt = e.OccurredAt
+		case *wf.StepStartedEvent:
+			occurredAt = e.OccurredAt
+		case *wf.StepOutputEvent:
+			occurredAt = e.OccurredAt
+		case *wf.StepCompleteEvent:
+			occurredAt = e.OccurredAt
+		case *wf.CompleteEvent:
+			occurredAt = e.OccurredAt
+		case *wf.SkippedEvent:
+			occurredAt = e.OccurredAt
+		case *wf.ErrorEvent:
+			occurredAt = e.OccurredAt
+		default:
+			t.Failf("Unexpected event", "%T", published.event)
+		}
+
+		t.Equal(published.at, occurredAt, "%T", published.event)
+	}
+}
+
+func (t *WorkflowRunnerTestSuite) TestRunWorkflow_EventsHaveTimeTheyWerePublished() {
+	exitCode := uint8(0)
+
+	t.mockServiceWorkflow(
+		commonworkflow.PreExecuteContainer,
+		compose_types.WorkflowStep{NameValue: "test", RunValue: "echo test"},
+	)
+
+	t.workflowSession.On("RecvCommandResponse").Run(t.advanceClock).
+		Return(&wfsession.CommandResponse{Stdout: "test"}, nil).Once()
+	t.workflowSession.On("RecvCommandResponse").Run(t.advanceClock).
+		Return(&wfsession.CommandResponse{ExitCode: &exitCode}, nil).Once()
+
+	t.NoError(t.runRecorded(commonworkflow.PreExecuteContainer))
+
+	t.Equal([]string{
+		"*wf.StartedEvent",
+		"*wf.StepStartedEvent",
+		"*wf.StepOutputEvent",
+		"*wf.StepOutputEvent",
+		"*wf.StepCompleteEvent",
+		"*wf.CompleteEvent",
+	}, t.publishedTypes())
+	t.assertPublishedTimes()
+}
+
+func (t *WorkflowRunnerTestSuite) TestRunWorkflow_RecvErrorPublishedAfterStepStarted() {
+	t.mockServiceWorkflow(
+		commonworkflow.PreExecuteContainer,
+		compose_types.WorkflowStep{NameValue: "test", RunValue: "echo test"},
+	)
+
+	recvErr := errors.New("mock recv error")
+	t.workflowSession.On("RecvCommandResponse").Run(t.advanceClock).Return(nil, recvErr)
+
+	t.ErrorIs(t.runRecorded(commonworkflow.PreExecuteContainer), recvErr)
+
+	t.Require().Equal([]string{
+		"*wf.StartedEvent",
+		"*wf.StepStartedEvent",
+		"*wf.ErrorEvent",
+	}, t.publishedTypes())
+	t.assertPublishedTimes()
+
+	errorEvent, ok := t.published[2].event.(*wf.ErrorEvent)
+	t.Require().True(ok)
+	t.ErrorIs(errorEvent.Err, recvErr)
+}
+
+func (t *WorkflowRunnerTestSuite) assertSkipped(wfName commonworkflow.WorkflowName, hasSteps bool) {
+	t.NoError(t.runRecorded(wfName))
+
+	t.Require().Equal([]string{"*wf.SkippedEvent"}, t.publishedTypes())
+	t.assertPublishedTimes()
+
+	skippedEvent, ok := t.published[0].event.(*wf.SkippedEvent)
+	t.Require().True(ok)
+	t.Equal(hasSteps, skippedEvent.HasSteps)
+}
+
+func (t *WorkflowRunnerTestSuite) TestRunWorkflow_SkippedServiceWorkflowWithSteps() {
+	t.hasServiceWorkflowRun = true
+	t.mockServiceWorkflow(
+		commonworkflow.FirstPreExecuteService,
+		compose_types.WorkflowStep{NameValue: "test", RunValue: "echo test"},
+	)
+
+	t.assertSkipped(commonworkflow.FirstPreExecuteService, true)
+}
+
+func (t *WorkflowRunnerTestSuite) TestRunWorkflow_SkippedContainerWorkflowWithSteps() {
+	t.hasFirstContainerWorkflowRun = true
+	t.mockServiceWorkflow(
+		commonworkflow.FirstPreExecuteContainer,
+		compose_types.WorkflowStep{NameValue: "test", RunValue: "echo test"},
+	)
+
+	t.assertSkipped(commonworkflow.FirstPreExecuteContainer, true)
+}
+
+func (t *WorkflowRunnerTestSuite) TestRunWorkflow_SkippedWithoutSteps() {
+	t.hasServiceWorkflowRun = true
+	t.mockServiceWorkflow(commonworkflow.FirstPreExecuteService)
+
+	t.assertSkipped(commonworkflow.FirstPreExecuteService, false)
 }
