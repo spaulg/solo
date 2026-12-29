@@ -29,9 +29,11 @@ type KeyMap struct {
 	Escape   key.Binding
 }
 
-// workflowView is a workflow of the selected container, as shown in the pane.
+// workflowView is a workflow of the selected container, as shown in the pane. If action is
+// set, it is an action of the orchestrator instead, which cannot be expanded.
 type workflowView struct {
 	timeline domain.WorkflowTimeline
+	action   *domain.ActionTimeline
 	expanded bool
 
 	// body holds the rendered steps, or nil if they have to be rendered again
@@ -42,8 +44,10 @@ type workflowView struct {
 	end   int
 }
 
-// selection identifies the container whose output is loaded.
+// selection identifies the container whose output is loaded. If orchestrator is set, what
+// the orchestrator did is shown instead.
 type selection struct {
+	orchestrator       bool
 	executionEventName string
 	fullContainerName  string
 }

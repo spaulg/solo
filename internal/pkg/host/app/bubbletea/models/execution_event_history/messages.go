@@ -5,5 +5,6 @@ import (
 )
 
 type ExecutionEventHistoryDataLoaded struct {
-	rows table.Rows
+	rows              table.Rows
+	orchestratorNames map[table.RowID]string
 }

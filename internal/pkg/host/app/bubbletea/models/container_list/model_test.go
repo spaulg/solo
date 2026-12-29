@@ -31,12 +31,14 @@ func TestContainerListModelTestSuite(t *testing.T) {
 type ContainerListModelTestSuite struct {
 	suite.Suite
 
+	orchestratorName   string
 	auditLogsPath      string
 	activeModel        *layout.ActiveModel
 	timelineRepository *repository.JSONLinesRepository[domain.TimelineEntry]
 }
 
 func (t *ContainerListModelTestSuite) SetupTest() {
+	t.orchestratorName = ""
 	t.auditLogsPath = t.T().TempDir()
 	t.timelineRepository = repository.NewJSONLinesRepository[domain.TimelineEntry]()
 
@@ -85,7 +87,10 @@ func (t *ContainerListModelTestSuite) newModel(width int, height int) tea.Model 
 
 // highlight highlights a command, and returns the result of loading it.
 func (t *ContainerListModelTestSuite) highlight(model tea.Model, executionEvent string) (tea.Model, tea.Msg) {
-	model, cmd := model.Update(messages.ExecutionEventHighlighted{ExecutionEvent: executionEvent})
+	model, cmd := model.Update(messages.ExecutionEventHighlighted{
+		ExecutionEvent:   executionEvent,
+		OrchestratorName: t.orchestratorName,
+	})
 	t.Require().NotNil(cmd)
 
 	return model, cmd()
@@ -133,6 +138,7 @@ func (t *ContainerListModelTestSuite) assertDeselected(cmd tea.Cmd) {
 func (t *ContainerListModelTestSuite) assertRootSelected(model tea.Model) {
 	content := model.View().Content
 	t.Contains(content, DefaultStyles().Selected.Render("Containers"))
+	t.NotContains(content, DefaultStyles().Selected.Render(domain.OrchestratorTitle(model.(Model).orchestratorName)))
 
 	for _, container := range model.(Model).containers {
 		t.NotContains(content, DefaultStyles().Selected.Render(container.Name))
@@ -142,6 +148,18 @@ func (t *ContainerListModelTestSuite) assertRootSelected(model tea.Model) {
 func (t *ContainerListModelTestSuite) assertNoContainers(cmd tea.Cmd) {
 	t.Require().NotNil(cmd)
 	t.Equal(messages.ContainerSelected{ExecutionEventName: executionEventName}, cmd())
+}
+
+func (t *ContainerListModelTestSuite) assertOrchestratorSelected(
+	cmd tea.Cmd,
+	orchestrator domain.OrchestratorTimeline,
+) {
+	t.Require().NotNil(cmd)
+	t.Equal(messages.OrchestratorSelected{
+		ExecutionEventName: executionEventName,
+		OrchestratorName:   t.orchestratorName,
+		Orchestrator:       orchestrator,
+	}, cmd())
 }
 
 func (t *ContainerListModelTestSuite) press(model tea.Model, code rune) (tea.Model, tea.Cmd) {
@@ -179,7 +197,7 @@ func (t *ContainerListModelTestSuite) TestView_ListsEachReplica() {
 	content := t.content(t.newLoadedModel(40, 10))
 
 	t.Equal(
-		[]string{"Containers", "✓", "nginx-1", "✓", "php-1", "✓", "php-2", "✓", "php-3"},
+		[]string{"Orchestrator", "Containers", "✓", "nginx-1", "✓", "php-1", "✓", "php-2", "✓", "php-3"},
 		strings.Fields(content),
 	)
 	t.NotContains(content, workflowName)
@@ -191,7 +209,7 @@ func (t *ContainerListModelTestSuite) TestView_StatusesDifferWithoutColour() {
 	t.recordUnfinished(executionEventName, "php-3")
 
 	t.Equal(
-		[]string{"Containers", "✓", "php-1", "✗", "php-2", "…", "php-3"},
+		[]string{"Orchestrator", "Containers", "✓", "php-1", "✗", "php-2", "…", "php-3"},
 		strings.Fields(t.content(t.newLoadedModel(40, 10))),
 	)
 }
@@ -270,7 +288,14 @@ func (t *ContainerListModelTestSuite) TestUpdate_StopsAtEnds() {
 	model, _ := t.enter(t.newLoadedModel(40, 10))
 
 	model, cmd := t.press(model, tea.KeyUp)
+	t.assertOrchestratorSelected(cmd, domain.OrchestratorTimeline{})
+
+	model, cmd = t.press(model, tea.KeyUp)
 	t.Nil(cmd)
+
+	model, cmd = t.press(model, tea.KeyDown)
+	t.assertDeselected(cmd)
+	t.assertRootSelected(model)
 
 	model, cmd = t.press(model, tea.KeyDown)
 	t.Equal("php-1", t.selectedName(cmd))
@@ -387,10 +412,16 @@ func (t *ContainerListModelTestSuite) TestUpdate_WithoutContainers() {
 	model, cmd = t.enter(model)
 	t.assertNoContainers(cmd)
 
-	for _, code := range []rune{tea.KeyUp, tea.KeyDown, tea.KeyEnter} {
+	for _, code := range []rune{tea.KeyDown, tea.KeyEnter} {
 		model, cmd = t.press(model, code)
 		t.Nil(cmd)
 	}
+
+	model, cmd = t.press(model, tea.KeyUp)
+	t.assertOrchestratorSelected(cmd, domain.OrchestratorTimeline{})
+
+	model, cmd = t.press(model, tea.KeyDown)
+	t.assertNoContainers(cmd)
 
 	_, cmd = t.press(model, tea.KeyEscape)
 	t.Require().NotNil(cmd)
@@ -398,7 +429,7 @@ func (t *ContainerListModelTestSuite) TestUpdate_WithoutContainers() {
 }
 
 func (t *ContainerListModelTestSuite) newLiveModel(width int, height int) tea.Model {
-	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates())
+	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates("Docker"))
 	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
 
 	return model
@@ -435,12 +466,12 @@ func (t *ContainerListModelTestSuite) liveSelectedName(cmd tea.Cmd) string {
 func (t *ContainerListModelTestSuite) TestLiveUpdates_RootStaysSelected() {
 	model := t.newLiveModel(40, 10)
 	t.True(t.activeModel.IsActive("container_list"))
-	t.Equal([]string{"Containers"}, strings.Fields(t.content(model)))
+	t.Equal([]string{"Orchestrator", "(Docker)", "Containers"}, strings.Fields(t.content(model)))
 	t.assertRootSelected(model)
 
 	model = t.receive(model, "php-1", "nginx-1")
 
-	t.Equal([]string{"Containers", "…", "nginx-1", "…", "php-1"}, strings.Fields(t.content(model)))
+	t.Equal([]string{"Orchestrator", "(Docker)", "Containers", "…", "nginx-1", "…", "php-1"}, strings.Fields(t.content(model)))
 	t.assertRootSelected(model)
 }
 
@@ -456,7 +487,7 @@ func (t *ContainerListModelTestSuite) TestLiveUpdates_StatusChanges() {
 		Successful:        &successful,
 	}})
 
-	t.Equal([]string{"Containers", "✓", "php-1"}, strings.Fields(t.content(model)))
+	t.Equal([]string{"Orchestrator", "(Docker)", "Containers", "✓", "php-1"}, strings.Fields(t.content(model)))
 }
 
 func (t *ContainerListModelTestSuite) TestLiveUpdates_KeepsSelectedContainer() {
@@ -502,4 +533,141 @@ func (t *ContainerListModelTestSuite) TestLiveUpdates_IgnoresEscape() {
 	t.Nil(cmd)
 	t.Equal(content, model.View().Content)
 	t.True(t.activeModel.IsActive("container_list"))
+}
+
+// recordEntry records an entry that is not about a container.
+func (t *ContainerListModelTestSuite) recordEntry(entry domain.TimelineEntry) {
+	entry.Time = time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+
+	t.Require().NoError(t.timelineRepository.Append(
+		filepath.Join(t.auditLogsPath, executionEventName, "events.jsonl"),
+		entry,
+	))
+}
+
+func (t *ContainerListModelTestSuite) recordNetworkAction(kind domain.TimelineEntryKind) {
+	t.recordEntry(domain.TimelineEntry{
+		Kind: kind, ResourceType: "Network", Resource: "default", Action: "Creating",
+	})
+}
+
+// firstLines returns the first two lines, without trailing spaces.
+func (t *ContainerListModelTestSuite) firstLines(model tea.Model) []string {
+	lines := strings.Split(t.content(model), "\n")
+	t.Require().GreaterOrEqual(len(lines), 2)
+
+	return []string{strings.TrimRight(lines[0], " "), strings.TrimRight(lines[1], " ")}
+}
+
+func (t *ContainerListModelTestSuite) TestView_OrchestratorIsAboveContainers() {
+	t.orchestratorName = "Docker"
+	t.recordNetworkAction(domain.ActionStartedEntry)
+	t.recordNetworkAction(domain.ActionCompletedEntry)
+	t.record(executionEventName, "php-1", domain.TimelineEntry{
+		Kind: domain.ActionCompletedEntry, ResourceType: "Container", Action: "Creating",
+	})
+
+	model := t.newLoadedModel(40, 10)
+
+	t.Equal([]string{" Orchestrator (Docker) ✓", " Containers"}, t.firstLines(model))
+	t.Contains(t.content(model), " ✓ php-1")
+}
+
+func (t *ContainerListModelTestSuite) TestView_OrchestratorIsNotKnown() {
+	t.recordReplicas(1)
+
+	t.Equal([]string{" Orchestrator", " Containers"}, t.firstLines(t.newLoadedModel(40, 10)))
+}
+
+func (t *ContainerListModelTestSuite) TestView_OrchestratorIncomplete() {
+	t.orchestratorName = "Docker"
+	t.recordNetworkAction(domain.ActionStartedEntry)
+
+	t.Equal(" Orchestrator (Docker) …", t.firstLines(t.newLoadedModel(40, 10))[0])
+}
+
+func (t *ContainerListModelTestSuite) TestView_OrchestratorFailed() {
+	t.orchestratorName = "Docker"
+	t.recordNetworkAction(domain.ActionStartedEntry)
+	t.recordEntry(domain.TimelineEntry{Kind: domain.OrchestratorFailedEntry, Error: "mock error"})
+
+	t.Equal(" Orchestrator (Docker) ✗", t.firstLines(t.newLoadedModel(40, 10))[0])
+}
+
+func (t *ContainerListModelTestSuite) TestUpdate_SelectsOrchestrator() {
+	t.orchestratorName = "Docker"
+	t.recordReplicas(1)
+
+	model, cmd := t.press(t.newEnteredModel(40, 10), tea.KeyUp)
+	t.assertDeselected(cmd)
+
+	model, cmd = t.press(model, tea.KeyUp)
+	t.assertOrchestratorSelected(cmd, domain.OrchestratorTimeline{})
+	t.Contains(model.View().Content, DefaultStyles().Selected.Render("Orchestrator (Docker)"))
+	t.NotContains(model.View().Content, DefaultStyles().Selected.Render("Containers"))
+
+	_, cmd = t.press(model, tea.KeyEnter)
+	t.Require().NotNil(cmd)
+	t.Equal(messages.TimelineFocused{}, cmd())
+
+	_, cmd = t.press(model, tea.KeyEscape)
+	t.Require().NotNil(cmd)
+	t.Equal(messages.ExecutionEventDeselected{}, cmd())
+}
+
+// The timeline pane still has to say that there are no workflows after leaving the command.
+func (t *ContainerListModelTestSuite) TestUpdate_LeavesOrchestratorWithoutContainers() {
+	model, _ := t.enter(t.newLoadedModel(40, 10))
+	model, _ = t.press(model, tea.KeyUp)
+
+	_, cmd := t.press(model, tea.KeyEscape)
+	t.Require().NotNil(cmd)
+
+	batch, ok := cmd().(tea.BatchMsg)
+	t.Require().True(ok)
+
+	var sent []tea.Msg
+	for _, batched := range batch {
+		sent = append(sent, batched())
+	}
+
+	t.ElementsMatch([]tea.Msg{
+		messages.ExecutionEventDeselected{},
+		messages.ContainerSelected{ExecutionEventName: executionEventName},
+	}, sent)
+}
+
+func (t *ContainerListModelTestSuite) receiveEntry(model tea.Model, entry domain.TimelineEntry) tea.Model {
+	model, cmd := model.Update(messages.TimelineEntryReceived{Entry: entry})
+	t.Nil(cmd)
+
+	return model
+}
+
+func (t *ContainerListModelTestSuite) TestLiveUpdates_OrchestratorStaysSelected() {
+	model, cmd := t.press(t.newLiveModel(40, 10), tea.KeyUp)
+	t.Require().NotNil(cmd)
+	t.Equal(messages.OrchestratorSelected{OrchestratorName: "Docker"}, cmd())
+	t.Contains(model.View().Content, DefaultStyles().Selected.Render("Orchestrator (Docker)"))
+
+	model = t.receiveEntry(model, domain.TimelineEntry{
+		Kind: domain.ActionStartedEntry, ResourceType: "Image", Resource: "php", Action: "Building",
+	})
+	model = t.receive(model, "php-1")
+
+	t.Equal([]string{" Orchestrator (Docker) …", " Containers"}, t.firstLines(model))
+	t.Contains(model.View().Content, DefaultStyles().Selected.Render("Orchestrator (Docker)"))
+}
+
+// Whether there are no containers is not known until the command has ended.
+func (t *ContainerListModelTestSuite) TestLiveUpdates_LeavesOrchestratorWithoutContainers() {
+	model, _ := t.press(t.newLiveModel(40, 10), tea.KeyUp)
+
+	_, cmd := t.press(model, tea.KeyDown)
+	t.assertDeselected(cmd)
+
+	model, _ = model.Update(messages.ExecutionEventEnded{})
+	_, cmd = t.press(model, tea.KeyDown)
+	t.Require().NotNil(cmd)
+	t.Equal(messages.ContainerSelected{}, cmd())
 }

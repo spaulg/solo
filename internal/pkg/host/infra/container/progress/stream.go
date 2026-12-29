@@ -3,8 +3,11 @@ package progress
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/events"
@@ -17,6 +20,7 @@ type ProgressEventPublisher struct {
 	eventManager events.Manager
 	projectName  string
 	stream       io.ReadCloser
+	clock        func() time.Time
 }
 
 func NewProgressEventPublisher(
@@ -26,6 +30,7 @@ func NewProgressEventPublisher(
 	eventManager events.Manager,
 	projectName string,
 	stream io.ReadCloser,
+	clock func() time.Time,
 ) *ProgressEventPublisher {
 	return &ProgressEventPublisher{
 		logger:       logger,
@@ -34,28 +39,49 @@ func NewProgressEventPublisher(
 		eventManager: eventManager,
 		projectName:  projectName,
 		stream:       stream,
+		clock:        clock,
 	}
 }
 
+// PublishStreamedProgressEvents publishes the messages in the stream until it ends. Lines
+// can have any length, because an error can include the output of a build.
 func (t *ProgressEventPublisher) PublishStreamedProgressEvents() {
-	scanner := bufio.NewScanner(t.stream)
+	reader := bufio.NewReader(t.stream)
 
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		composeProgress := ComposeProgress{}
-		if err := json.Unmarshal([]byte(line), &composeProgress); err != nil {
-			t.logger.Error("Error unmarshaling JSON", slog.String("line", line), slog.Any("error", err))
-			continue
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			t.publishLine(line)
 		}
 
-		if event := composeProgress.ToEvent(t.projectName); event != nil {
-			t.eventManager.Publish(event)
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				t.logger.Error("Error reading progress stream", slog.Any("error", err))
+			}
+
+			return
 		}
 	}
+}
 
-	if err := scanner.Err(); err != nil {
-		t.logger.Error("Error scanning progress stream", slog.Any("error", err))
+func (t *ProgressEventPublisher) publishLine(line []byte) {
+	composeProgress := ComposeProgress{}
+	if err := json.Unmarshal(line, &composeProgress); err != nil {
+		t.logger.Error("Error unmarshaling JSON", slog.String("line", string(line)), slog.Any("error", err))
 		return
+	}
+
+	if composeProgress.Error {
+		t.eventManager.Publish(&OrchestratorFailedEvent{
+			OccurredAt: t.clock(),
+			Message:    strings.TrimSpace(composeProgress.Message),
+		})
+
+		return
+	}
+
+	if event := composeProgress.ToEvent(t.projectName); event != nil {
+		event.OccurredAt = t.clock()
+		t.eventManager.Publish(event)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/spaulg/solo/internal/pkg/host/domain"
@@ -55,6 +56,8 @@ func (t *OrchestratorFactoryTestSuite) TestOrchestratorFactorySuccess() {
 	t.NotNil(orchestrator)
 	t.NoError(err)
 
+	t.Equal("Docker", orchestrator.Name())
+	t.mockEventManager.AssertNotCalled(t.T(), "Publish", mock.Anything)
 }
 
 func (t *OrchestratorFactoryTestSuite) TestOrchestratorFactoryFailure() {
@@ -72,4 +75,5 @@ func (t *OrchestratorFactoryTestSuite) TestOrchestratorFactoryFailure() {
 	orchestrator, err := factory.Build()
 	t.Nil(orchestrator)
 	t.Error(err)
+	t.mockEventManager.AssertNotCalled(t.T(), "Publish", mock.Anything)
 }

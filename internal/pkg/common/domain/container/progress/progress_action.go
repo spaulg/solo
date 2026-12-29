@@ -9,6 +9,7 @@ const (
 	Start
 	Stop
 	Remove
+	Pull
 )
 
 func (t ComposeProgressAction) String() string {
@@ -23,6 +24,8 @@ func (t ComposeProgressAction) String() string {
 		return "Stopping"
 	case Remove:
 		return "Removing"
+	case Pull:
+		return "Pulling"
 	default:
 		return "Unknown"
 	}

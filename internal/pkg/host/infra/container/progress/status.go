@@ -8,45 +8,46 @@ import (
 	progress2 "github.com/spaulg/solo/internal/pkg/common/domain/container/progress"
 )
 
+// ComposeProgress is a message about progress from Docker Compose. It is about either a
+// resource or, if Error is set, the whole command.
 type ComposeProgress struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	ID       string `json:"id"`
+	ParentID string `json:"parent_id"`
+	Status   string `json:"status"`
+	Text     string `json:"text"`
+	Error    bool   `json:"error"`
+	Message  string `json:"message"`
 }
 
+// ToEvent returns nil for a message that is not about an action on a resource. The action
+// is unknown if Docker reports how it ended without naming it.
 func (t *ComposeProgress) ToEvent(projectName string) *ComposeProgressEvent {
-	if t.ID == "" || t.Status == "" {
+	// Messages with a parent are about part of a resource, such as a layer of an image
+	if t.ParentID != "" {
 		return nil
 	}
 
-	idParts := strings.SplitN(t.ID, " ", 2)
-	var entityType string
-	var fullEntityName string
-	var projectEntityName string
-
-	partsLen := len(idParts)
-	if partsLen == 2 {
-		entityType = idParts[0]
-		fullEntityName = idParts[1]
-	} else if partsLen == 1 && t.Status == "Built" {
-		entityType = "Image"
-		fullEntityName = idParts[0]
-	} else {
+	entityType, fullEntityName, found := strings.Cut(t.ID, " ")
+	if !found {
 		return nil
 	}
 
-	fullEntityName = strings.TrimSpace(fullEntityName)
-	fullEntityName = strings.Trim(fullEntityName, "\"")
+	entityTypeEnum := progress2.EntityTypeNameFromString(entityType)
+	if entityTypeEnum == progress2.UnknownEntityType {
+		return nil
+	}
 
-	projectEntityName = strings.TrimPrefix(fullEntityName, projectName)
-	projectEntityName = strings.Trim(projectEntityName, "_-")
+	action, status := t.convertActionStatus()
+	if status == progress2.UnknownProgress {
+		return nil
+	}
+
+	fullEntityName = strings.Trim(strings.TrimSpace(fullEntityName), "\"")
+	projectEntityName := trimProjectName(fullEntityName, projectName)
 
 	if len(projectEntityName) == 0 {
 		return nil
 	}
-
-	// Convert the status to an action and status
-	action, status := t.convertActionStatus(t.Status)
-	entityTypeEnum := progress2.EntityTypeNameFromString(entityType)
 
 	// Context id to represent the target across multiple event
 	hash := md5.Sum([]byte(action.String() + ":" + entityType + ":" + projectEntityName)) // nolint:gosec
@@ -54,36 +55,66 @@ func (t *ComposeProgress) ToEvent(projectName string) *ComposeProgressEvent {
 
 	return &ComposeProgressEvent{
 		ContextID:         contextID,         // MD5 of the status, type and entity name triple
-		Action:            action,            // Start, Stop, Create, Remove, Build
+		Action:            action,            // Start, Stop, Create, Remove, Build, Pull
 		EntityType:        entityTypeEnum,    // Volume, Network, Container, Image
 		FullEntityName:    fullEntityName,    // Full projectEntityName name in docker being actioned
 		ProjectEntityName: projectEntityName, // Project projectEntityName name in compose being actioned
-		Status:            status,            // InProgress or Complete
+		Status:            status,            // InProgress, Complete or Failed
 	}
 }
 
-func (t *ComposeProgress) convertActionStatus(status string) (progress2.ComposeProgressAction, progress2.ComposeProgressStatus) {
-	switch status {
-	case "Built":
-		return progress2.Build, progress2.Complete
-	case "Creating":
-		return progress2.Create, progress2.InProgress
-	case "Created":
-		return progress2.Create, progress2.Complete
-	case "Starting":
-		return progress2.Start, progress2.InProgress
-	case "Started":
-		return progress2.Start, progress2.Complete
-	case "Stopping":
-		return progress2.Stop, progress2.InProgress
-	case "Stopped":
-		return progress2.Stop, progress2.Complete
-	case "Removing":
-		return progress2.Remove, progress2.InProgress
-	case "Removed":
-		return progress2.Remove, progress2.Complete
+// trimProjectName removes the project name only if a separator follows it, because the
+// name of another resource can begin with the same letters.
+func trimProjectName(name string, projectName string) string {
+	for _, separator := range []string{"-", "_"} {
+		if trimmed, found := strings.CutPrefix(name, projectName+separator); found {
+			return trimmed
+		}
+	}
 
-	default:
+	return name
+}
+
+func (t *ComposeProgress) convertActionStatus() (progress2.ComposeProgressAction, progress2.ComposeProgressStatus) {
+	var actions map[string]progress2.ComposeProgressAction
+	var status progress2.ComposeProgressStatus
+
+	switch t.Status {
+	case "Working":
+		status = progress2.InProgress
+		actions = map[string]progress2.ComposeProgressAction{
+			"Building": progress2.Build,
+			"Pulling":  progress2.Pull,
+			"Creating": progress2.Create,
+			"Recreate": progress2.Create,
+			"Starting": progress2.Start,
+			"Stopping": progress2.Stop,
+			"Removing": progress2.Remove,
+		}
+
+	case "Done":
+		status = progress2.Complete
+		actions = map[string]progress2.ComposeProgressAction{
+			"Built":     progress2.Build,
+			"Pulled":    progress2.Pull,
+			"Created":   progress2.Create,
+			"Recreated": progress2.Create,
+			"Started":   progress2.Start,
+			"Stopped":   progress2.Stop,
+			"Removed":   progress2.Remove,
+		}
+
+	// The text of these is a message, and not the action
+	case "Warning":
+		return progress2.Unknown, progress2.Complete
+	case "Error":
+		return progress2.Unknown, progress2.Failed
+	}
+
+	action, ok := actions[t.Text]
+	if !ok {
 		return progress2.Unknown, progress2.UnknownProgress
 	}
+
+	return action, status
 }

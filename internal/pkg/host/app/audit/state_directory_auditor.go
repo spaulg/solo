@@ -58,10 +58,10 @@ func NewAuditor(
 	}
 }
 
-func (t *StateDirectoryAuditor) RecordExecutionEvent(callback func() error) error {
+func (t *StateDirectoryAuditor) RecordExecutionEvent(orchestratorName string, callback func() error) error {
 	eventFile := path.Join(t.outputDirectory, executionEventFile)
 
-	workflowEvent := domain.NewExecutionEvent(t.soloCtx.CommandPath, t.soloCtx.CommandArgs)
+	workflowEvent := domain.NewExecutionEvent(t.soloCtx.CommandPath, t.soloCtx.CommandArgs, orchestratorName)
 	if err := t.executionEventRepository.Save(eventFile, workflowEvent); err != nil {
 		return fmt.Errorf("failed to record workflow event start: %w", err)
 	}

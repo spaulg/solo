@@ -20,6 +20,7 @@ func (t *ComposeProgressActionTestSuite) TestString() {
 	t.Equal("Starting", Start.String())
 	t.Equal("Stopping", Stop.String())
 	t.Equal("Removing", Remove.String())
+	t.Equal("Pulling", Pull.String())
 
 	t.Equal("Unknown", Unknown.String())
 }

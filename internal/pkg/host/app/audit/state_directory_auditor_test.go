@@ -12,11 +12,13 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
+	progress2 "github.com/spaulg/solo/internal/pkg/common/domain/container/progress"
 	workflowcommon "github.com/spaulg/solo/internal/pkg/common/domain/wms"
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
 	"github.com/spaulg/solo/internal/pkg/host/app/wms/wf"
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/events"
+	"github.com/spaulg/solo/internal/pkg/host/infra/container/progress"
 	"github.com/spaulg/solo/internal/pkg/host/infra/repository"
 	"github.com/spaulg/solo/test/mocks/host/domain/compose"
 	mock_repository "github.com/spaulg/solo/test/mocks/host/infra/repository"
@@ -87,7 +89,7 @@ func (t *StateDirectoryAuditorTestSuite) loadTimeline() []domain.TimelineEntry {
 // recordEvent publishes one event during a recorded command and returns the entry
 // it produced, without the entries for the start and end of the command.
 func (t *StateDirectoryAuditorTestSuite) recordEvent(event events.Event) domain.TimelineEntry {
-	t.Require().NoError(t.auditor.RecordExecutionEvent(func() error {
+	t.Require().NoError(t.auditor.RecordExecutionEvent("Docker", func() error {
 		t.auditor.Publish(event)
 
 		return nil
@@ -129,7 +131,7 @@ func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_Succeeds() {
 	startedAt := t.now
 	completedAt := startedAt.Add(5 * time.Second)
 
-	t.NoError(t.auditor.RecordExecutionEvent(func() error {
+	t.NoError(t.auditor.RecordExecutionEvent("Docker", func() error {
 		t.now = completedAt
 
 		return nil
@@ -141,12 +143,36 @@ func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_Succeeds() {
 	}, t.loadTimeline())
 }
 
+// The orchestrator is recorded from the start, in case the command is interrupted.
+func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_RecordsOrchestrator() {
+	load := func() *domain.ExecutionEvent {
+		event, err := repository.NewJSONFileRepository[*domain.ExecutionEvent]().
+			Load(filepath.Join(t.outputDirectory, "event.json"))
+		t.Require().NoError(err)
+		t.Require().NotNil(event)
+
+		return event
+	}
+
+	t.NoError(t.auditor.RecordExecutionEvent("Docker", func() error {
+		event := load()
+		t.Equal("Docker", event.Orchestrator)
+		t.False(event.Complete)
+
+		return nil
+	}))
+
+	event := load()
+	t.Equal("Docker", event.Orchestrator)
+	t.True(event.Complete)
+}
+
 func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_Fails() {
 	startedAt := t.now
 	completedAt := startedAt.Add(5 * time.Second)
 	callbackErr := errors.New("mock callback error")
 
-	err := t.auditor.RecordExecutionEvent(func() error {
+	err := t.auditor.RecordExecutionEvent("Docker", func() error {
 		t.now = completedAt
 
 		return callbackErr
@@ -267,7 +293,7 @@ func (t *StateDirectoryAuditorTestSuite) TestPublish_StepCompletedWithNonZeroExi
 }
 
 func (t *StateDirectoryAuditorTestSuite) TestPublish_StepOutputIsNotInTimeline() {
-	t.Require().NoError(t.auditor.RecordExecutionEvent(func() error {
+	t.Require().NoError(t.auditor.RecordExecutionEvent("Docker", func() error {
 		t.auditor.Publish(&wf.StepOutputEvent{
 			BaseWorkflowEvent: t.newBaseEvent(),
 			StepID:            "12345",
@@ -295,7 +321,7 @@ func (t *StateDirectoryAuditorTestSuite) TestPublish_LateDeliveryKeepsTimeOfEven
 func (t *StateDirectoryAuditorTestSuite) TestPublish_EntriesCanBeReadDuringCommand() {
 	var kinds []domain.TimelineEntryKind
 
-	t.Require().NoError(t.auditor.RecordExecutionEvent(func() error {
+	t.Require().NoError(t.auditor.RecordExecutionEvent("Docker", func() error {
 		t.auditor.Publish(&wf.StartedEvent{BaseWorkflowEvent: t.newBaseEvent()})
 		t.auditor.Publish(&wf.StepStartedEvent{BaseWorkflowEvent: t.newBaseEvent(), StepID: "12345"})
 
@@ -328,7 +354,7 @@ func (t *StateDirectoryAuditorTestSuite) assertAppendFails(callbackErr error) {
 
 	auditor := t.newAuditor(slog.New(logHandler), timelineRepository)
 
-	err := auditor.RecordExecutionEvent(func() error {
+	err := auditor.RecordExecutionEvent("Docker", func() error {
 		auditor.Publish(&wf.StartedEvent{BaseWorkflowEvent: t.newBaseEvent()})
 
 		return callbackErr
@@ -365,9 +391,68 @@ func (t *StateDirectoryAuditorTestSuite) TestPublish_WithoutRecordedCommandWrite
 }
 
 func (t *StateDirectoryAuditorTestSuite) TestPublish_AfterRecordedCommandWritesNothing() {
-	t.Require().NoError(t.auditor.RecordExecutionEvent(func() error { return nil }))
+	t.Require().NoError(t.auditor.RecordExecutionEvent("Docker", func() error { return nil }))
 	t.publishWorkflowEvents()
 
 	t.Len(t.loadTimeline(), 2)
 	t.NoDirExists(filepath.Join(t.outputDirectory, "pre_execute_container"))
+}
+
+func (t *StateDirectoryAuditorTestSuite) TestPublish_OrchestratorFailed() {
+	entry := t.recordEvent(&progress.OrchestratorFailedEvent{OccurredAt: t.now, Message: "mock error"})
+
+	t.Equal(domain.TimelineEntry{Time: t.now, Kind: domain.OrchestratorFailedEntry, Error: "mock error"}, entry)
+}
+
+func (t *StateDirectoryAuditorTestSuite) TestPublish_ContainerActionStarted() {
+	entry := t.recordEvent(&progress.ComposeProgressEvent{
+		OccurredAt:        t.now,
+		Action:            progress2.Create,
+		EntityType:        progress2.Container,
+		FullEntityName:    "test_project-php-1",
+		ProjectEntityName: "php-1",
+		Status:            progress2.InProgress,
+	})
+
+	t.Equal(domain.TimelineEntry{
+		Time:              t.now,
+		Kind:              domain.ActionStartedEntry,
+		Container:         "php-1",
+		FullContainerName: "test_project-php-1",
+		ResourceType:      "Container",
+		Action:            "Creating",
+	}, entry)
+}
+
+func (t *StateDirectoryAuditorTestSuite) TestPublish_NetworkActionCompleted() {
+	entry := t.recordEvent(&progress.ComposeProgressEvent{
+		OccurredAt:        t.now,
+		Action:            progress2.Remove,
+		EntityType:        progress2.Network,
+		FullEntityName:    "test_project_default",
+		ProjectEntityName: "default",
+		Status:            progress2.Complete,
+	})
+
+	t.Equal(domain.TimelineEntry{
+		Time:         t.now,
+		Kind:         domain.ActionCompletedEntry,
+		ResourceType: "Network",
+		Resource:     "default",
+		Action:       "Removing",
+	}, entry)
+}
+
+func (t *StateDirectoryAuditorTestSuite) TestPublish_UnnamedActionFailed() {
+	entry := t.recordEvent(&progress.ComposeProgressEvent{
+		OccurredAt:        t.now,
+		EntityType:        progress2.Image,
+		FullEntityName:    "php:1",
+		ProjectEntityName: "php:1",
+		Status:            progress2.Failed,
+	})
+
+	t.Equal(domain.TimelineEntry{
+		Time: t.now, Kind: domain.ActionFailedEntry, ResourceType: "Image", Resource: "php:1",
+	}, entry)
 }

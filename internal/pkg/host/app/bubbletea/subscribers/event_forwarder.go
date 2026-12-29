@@ -1,4 +1,4 @@
-package workflow_progress
+package subscribers
 
 import (
 	tea "charm.land/bubbletea/v2"

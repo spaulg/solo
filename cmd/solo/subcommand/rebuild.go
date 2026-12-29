@@ -38,7 +38,7 @@ func NewRebuildCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return showProgress(projectControl.Rebuild)
+			return showProgress(projectControl.OrchestratorName(), projectControl.Rebuild)
 		}),
 	}
 

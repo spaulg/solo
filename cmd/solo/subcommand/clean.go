@@ -38,7 +38,9 @@ func NewCleanSubCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return projectControl.Clean(true)
+			return showProgress(projectControl.OrchestratorName(), func() error {
+				return projectControl.Clean(true)
+			})
 		}),
 	}
 

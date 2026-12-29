@@ -28,7 +28,7 @@ type View struct {
 	executionEventOverview tea.Model
 }
 
-func NewView(command func() error, clock func() time.Time) View {
+func NewView(orchestratorName string, command func() error, clock func() time.Time) View {
 	return View{
 		command: command,
 		clock:   clock,
@@ -46,7 +46,7 @@ func NewView(command func() error, clock func() time.Time) View {
 			"",
 			nil,
 			nil,
-			execution_event_overview.WithLiveUpdates(),
+			execution_event_overview.WithLiveUpdates(orchestratorName),
 		),
 	}
 }

@@ -12,6 +12,11 @@ type MockOrchestrator struct {
 	mock.Mock
 }
 
+func (m *MockOrchestrator) Name() string {
+	args := m.Called()
+	return args.String(0)
+}
+
 func (m *MockOrchestrator) ComposeUp(serviceNames []string) error {
 	args := m.Called(serviceNames)
 	return args.Error(0)

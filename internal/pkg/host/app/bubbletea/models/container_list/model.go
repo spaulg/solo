@@ -22,6 +22,10 @@ const rootName = "Containers"
 // selected if a command has been entered, and nothing is if it has not.
 const rootIndex = -1
 
+// orchestratorIndex is the selected index when the orchestrator, above the root entry, is
+// selected.
+const orchestratorIndex = -2
+
 type Option func(model *Model)
 
 type Model struct {
@@ -35,11 +39,14 @@ type Model struct {
 	timelineRepository domain.TimelineRepository
 
 	// live is whether the containers are those of the running command. They are then
-	// built from entries, which has every entry received
+	// built from entries, which has every entry received. ended is set once it has ended
 	live    bool
+	ended   bool
 	entries []domain.TimelineEntry
 
 	executionEventName string
+	orchestratorName   string
+	orchestrator       domain.OrchestratorTimeline
 	containers         []domain.ContainerTimeline
 	loaded             bool
 	err                error
@@ -87,8 +94,9 @@ func DefaultKeyMap() KeyMap {
 }
 
 // WithLiveUpdates lists the containers of the running command, from the messages about it.
-func WithLiveUpdates() Option {
+func WithLiveUpdates(orchestratorName string) Option {
 	return func(model *Model) {
+		model.orchestratorName = orchestratorName
 		model.live = true
 		model.loaded = true
 		model.entered = true
@@ -133,6 +141,7 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case messages.ExecutionEventHighlighted:
 		t.clear()
 		t.executionEventName = m.ExecutionEvent
+		t.orchestratorName = m.OrchestratorName
 		cmd = t.load(m.ExecutionEvent)
 
 	case messages.ExecutionEventSelected:
@@ -147,6 +156,9 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if t.live {
 			t.addEntry(m.Entry)
 		}
+
+	case messages.ExecutionEventEnded:
+		t.ended = true
 
 	case containersLoaded:
 		cmd = t.handleLoaded(m)
@@ -164,6 +176,7 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (t *Model) clear() {
+	t.orchestrator = domain.OrchestratorTimeline{}
 	t.containers = nil
 	t.loaded = false
 	t.err = nil
@@ -181,9 +194,12 @@ func (t Model) load(executionEventName string) tea.Cmd {
 			}
 		}
 
+		timeline := domain.NewTimeline(entries)
+
 		return containersLoaded{
 			executionEventName: executionEventName,
-			containers:         domain.NewTimeline(entries).Containers,
+			orchestrator:       timeline.Orchestrator,
+			containers:         timeline.Containers,
 		}
 	}
 }
@@ -194,6 +210,7 @@ func (t *Model) handleLoaded(m containersLoaded) tea.Cmd {
 		return nil
 	}
 
+	t.orchestrator = m.orchestrator
 	t.containers = m.containers
 	t.err = m.err
 	t.loaded = true
@@ -207,17 +224,19 @@ func (t *Model) handleLoaded(m containersLoaded) tea.Cmd {
 	return nil
 }
 
-// addEntry updates the containers, and keeps the same one selected.
+// addEntry updates the orchestrator and the containers, and keeps the same one selected.
 func (t *Model) addEntry(entry domain.TimelineEntry) {
 	selectedName := ""
-	if t.selectedIndex != rootIndex {
+	if t.selectedIndex >= 0 {
 		selectedName = t.containers[t.selectedIndex].FullName
 	}
 
 	t.entries = append(t.entries, entry)
-	t.containers = domain.NewTimeline(t.entries).Containers
+	timeline := domain.NewTimeline(t.entries)
+	t.orchestrator = timeline.Orchestrator
+	t.containers = timeline.Containers
 
-	if t.selectedIndex != rootIndex {
+	if t.selectedIndex >= 0 {
 		t.selectedIndex = slices.IndexFunc(t.containers, func(container domain.ContainerTimeline) bool {
 			return container.FullName == selectedName
 		})
@@ -233,7 +252,8 @@ func (t *Model) selectRoot() tea.Cmd {
 
 	t.selectedIndex = rootIndex
 
-	if len(t.containers) == 0 {
+	// The running command can still have containers
+	if len(t.containers) == 0 && (!t.live || t.ended) {
 		return t.containerSelectedCmd()
 	}
 
@@ -247,12 +267,23 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 
+		// Report again that there are no containers, in place of the orchestrator
+		var cmd tea.Cmd
+		if t.selectedIndex == orchestratorIndex && len(t.containers) == 0 {
+			cmd = t.selectRoot()
+		}
+
 		t.entered = false
 		t.selectedIndex = rootIndex
 
-		return func() tea.Msg {
+		return tea.Batch(cmd, func() tea.Msg {
 			return messages.ExecutionEventDeselected{}
-		}
+		})
+	}
+
+	// Nothing to select until the containers have loaded
+	if !t.loaded || t.err != nil {
+		return nil
 	}
 
 	switch {
@@ -261,26 +292,43 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			return messages.TimelineFocused{}
 		}
 
-	case key.Matches(msg, t.keyMap.LineUp) && t.selectedIndex != rootIndex:
-		t.selectedIndex--
-
-		if t.selectedIndex == rootIndex {
-			return containerDeselectedCmd
-		}
-
-		return t.containerSelectedCmd()
+	case key.Matches(msg, t.keyMap.LineUp) && t.selectedIndex != orchestratorIndex:
+		return t.selectIndex(t.selectedIndex - 1)
 
 	case key.Matches(msg, t.keyMap.LineDown) && t.selectedIndex < len(t.containers)-1:
-		t.selectedIndex++
-
-		return t.containerSelectedCmd()
+		return t.selectIndex(t.selectedIndex + 1)
 	}
 
 	return nil
 }
 
+func (t *Model) selectIndex(index int) tea.Cmd {
+	t.selectedIndex = index
+
+	switch index {
+	case orchestratorIndex:
+		return t.orchestratorSelectedCmd()
+	case rootIndex:
+		return t.selectRoot()
+	default:
+		return t.containerSelectedCmd()
+	}
+}
+
 func containerDeselectedCmd() tea.Msg {
 	return messages.ContainerDeselected{}
+}
+
+func (t Model) orchestratorSelectedCmd() tea.Cmd {
+	selected := messages.OrchestratorSelected{
+		ExecutionEventName: t.executionEventName,
+		OrchestratorName:   t.orchestratorName,
+		Orchestrator:       t.orchestrator,
+	}
+
+	return func() tea.Msg {
+		return selected
+	}
 }
 
 func (t Model) containerSelectedCmd() tea.Cmd {
@@ -333,15 +381,21 @@ func (t Model) renderLines() ([]string, int, int) {
 		return nil, 0, 0
 	}
 
+	lines := t.wrap(" " + t.renderOrchestrator())
+	selectionStart, selectionEnd := 0, 0
+
+	if t.selectedIndex == orchestratorIndex {
+		selectionEnd = len(lines)
+	}
+
 	root := rootName
 	rootSelected := t.entered && t.selectedIndex == rootIndex
 	if rootSelected {
 		root = t.styles.Selected.Render(root)
+		selectionStart = len(lines)
 	}
 
-	lines := t.wrap(" " + root)
-	selectionStart, selectionEnd := 0, 0
-
+	lines = append(lines, t.wrap(" "+root)...)
 	if rootSelected {
 		selectionEnd = len(lines)
 	}
@@ -362,6 +416,20 @@ func (t Model) renderLines() ([]string, int, int) {
 	}
 
 	return lines, selectionStart, selectionEnd
+}
+
+// renderOrchestrator renders the status last, so that the name lines up with the root entry.
+func (t Model) renderOrchestrator() string {
+	title := domain.OrchestratorTitle(t.orchestratorName)
+	if t.selectedIndex == orchestratorIndex {
+		title = t.styles.Selected.Render(title)
+	}
+
+	if t.orchestrator.Status == "" {
+		return title
+	}
+
+	return title + " " + t.renderStatus(t.orchestrator.Status)
 }
 
 func (t Model) wrap(content string) []string {

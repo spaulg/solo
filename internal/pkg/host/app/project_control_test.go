@@ -57,6 +57,7 @@ func (t *ProjectControlTestSuite) SetupTest() {
 	t.mockWorkflowManager.On("Wait").Return().Maybe()
 
 	t.mockOrchestrator = &container.MockOrchestrator{}
+	t.mockOrchestrator.On("Name").Return("Docker").Maybe()
 	t.mockProject = &compose.MockProject{}
 	t.mockGrpcServer = &grpc.MockAsynchronousServer{}
 	t.mockWorkflowGuardFactory = &wms.MockWorkflowGuardFactory{}
@@ -65,7 +66,7 @@ func (t *ProjectControlTestSuite) SetupTest() {
 	t.mockServiceConfig = &compose.MockServiceConfig{}
 	t.mockAuditor = &audit.MockAuditor{}
 
-	t.mockAuditor.On("RecordExecutionEvent", mock.AnythingOfType("func() error"))
+	t.mockAuditor.On("RecordExecutionEvent", mock.AnythingOfType("string"), mock.AnythingOfType("func() error"))
 
 	t.mockLogHandler = &logging.MockHandler{}
 	t.mockLogHandler.On("Enabled", mock.Anything, mock.Anything).Return(true)
@@ -1388,10 +1389,12 @@ func (t *ProjectControlTestSuite) TestDestroy_Succeeds() {
 type sequenceAuditor struct {
 	audit.MockAuditor
 
-	sequence *[]string
+	sequence         *[]string
+	orchestratorName string
 }
 
-func (t *sequenceAuditor) RecordExecutionEvent(callback func() error) error {
+func (t *sequenceAuditor) RecordExecutionEvent(orchestratorName string, callback func() error) error {
+	t.orchestratorName = orchestratorName
 	*t.sequence = append(*t.sequence, "callback started")
 	err := callback()
 	*t.sequence = append(*t.sequence, "callback returned")
@@ -1534,4 +1537,52 @@ func (t *ProjectControlTestSuite) TestStart_DrainsEventsAfterServerStops() {
 		"events drained",
 		"callback returned",
 	}, *sequence)
+}
+
+func (t *ProjectControlTestSuite) TestClean_DrainsEventsOnSuccess() {
+	t.mockOrchestratorFactory.On("Build").Return(t.mockOrchestrator, nil)
+	t.mockWorkflowGuardFactory.On("Build", mock.Anything, mock.Anything).Return(t.mockWorkflowGuard)
+	t.mockWorkflowGuard.On("Wait", mock.Anything).Return(nil)
+	t.mockWorkflowExecTraceRepository.On("Load", mock.Anything).Return(nil, nil)
+	t.mockWorkflowExecTraceRepository.On("Save", mock.Anything, mock.Anything).Return(nil)
+	projectControl, sequence := t.newSequencedProjectControl(&container_types.ServiceStatus{
+		RunningServices: []string{"test_server"},
+	})
+
+	t.NoError(projectControl.Clean(true))
+
+	t.Contains(*sequence, "server stopped")
+	t.assertDrainedWithoutRecording(*sequence)
+}
+
+func (t *ProjectControlTestSuite) TestClean_DrainsEventsOnFailure() {
+	t.mockOrchestratorFactory.On("Build").Return(nil, errors.New("mock orchestrator build error"))
+	projectControl, sequence := t.newSequencedProjectControl(&container_types.ServiceStatus{})
+
+	t.ErrorContains(projectControl.Clean(true), "mock orchestrator build error")
+
+	t.assertDrainedWithoutRecording(*sequence)
+}
+
+func (t *ProjectControlTestSuite) assertDrainedWithoutRecording(sequence []string) {
+	t.Require().NotEmpty(sequence)
+	t.Equal("events drained", sequence[len(sequence)-1])
+	t.NotContains(sequence, "callback started")
+}
+
+func (t *ProjectControlTestSuite) TestStart_RecordsOrchestratorName() {
+	t.mockOrchestratorFactory.On("Build").Return(t.mockOrchestrator, nil)
+	projectControl, _ := t.newSequencedProjectControl(&container_types.ServiceStatus{})
+	auditor := &sequenceAuditor{sequence: &[]string{}}
+	projectControl.auditor = auditor
+
+	t.NoError(projectControl.Start())
+	t.Equal("Docker", auditor.orchestratorName)
+}
+
+func (t *ProjectControlTestSuite) TestOrchestratorName_IsEmptyWithoutOrchestrator() {
+	t.mockOrchestratorFactory.On("Build").Return(nil, errors.New("mock orchestrator build error"))
+	projectControl, _ := t.newSequencedProjectControl(&container_types.ServiceStatus{})
+
+	t.Empty(projectControl.OrchestratorName())
 }

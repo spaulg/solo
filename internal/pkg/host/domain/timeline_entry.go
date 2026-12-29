@@ -16,10 +16,16 @@ const (
 	WorkflowConnectionLostEntry TimelineEntryKind = "workflow_connection_lost"
 	StepStartedEntry            TimelineEntryKind = "step_started"
 	StepCompletedEntry          TimelineEntryKind = "step_completed"
+	ActionStartedEntry          TimelineEntryKind = "action_started"
+	ActionCompletedEntry        TimelineEntryKind = "action_completed"
+	ActionFailedEntry           TimelineEntryKind = "action_failed"
+	OrchestratorFailedEntry     TimelineEntryKind = "orchestrator_failed"
 )
 
 // TimelineEntry is one event in the timeline of a recorded command. HasSteps,
-// ExitCode and Successful are nil when they do not apply to the kind of entry.
+// ExitCode and Successful are nil when they do not apply to the kind of entry. An action on
+// a container has the container's names instead of a resource. Action is empty if it is not
+// known which action ended.
 type TimelineEntry struct {
 	Time              time.Time         `json:"time"`
 	Kind              TimelineEntryKind `json:"kind"`
@@ -36,4 +42,7 @@ type TimelineEntry struct {
 	ExitCode          *uint8            `json:"exit_code,omitempty"`
 	Successful        *bool             `json:"successful,omitempty"`
 	Error             string            `json:"error,omitempty"`
+	ResourceType      string            `json:"resource_type,omitempty"`
+	Resource          string            `json:"resource,omitempty"`
+	Action            string            `json:"action,omitempty"`
 }

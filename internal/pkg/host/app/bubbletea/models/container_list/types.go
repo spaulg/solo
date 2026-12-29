@@ -22,9 +22,11 @@ type KeyMap struct {
 	Enter    key.Binding
 }
 
-// containersLoaded carries the containers of a recorded command.
+// containersLoaded carries the containers of a recorded command, and what the orchestrator
+// did for it.
 type containersLoaded struct {
 	executionEventName string
+	orchestrator       domain.OrchestratorTimeline
 	containers         []domain.ContainerTimeline
 	err                error
 }

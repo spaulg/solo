@@ -30,9 +30,9 @@ type Model struct {
 }
 
 // WithLiveUpdates shows the running command, from the messages about it.
-func WithLiveUpdates() Option {
+func WithLiveUpdates(orchestratorName string) Option {
 	return func(options *options) {
-		options.containerList = append(options.containerList, container_list.WithLiveUpdates())
+		options.containerList = append(options.containerList, container_list.WithLiveUpdates(orchestratorName))
 		options.containerTimeline = append(options.containerTimeline, container_timeline.WithLiveUpdates())
 	}
 }

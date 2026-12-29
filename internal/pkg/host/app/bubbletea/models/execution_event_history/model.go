@@ -1,6 +1,7 @@
 package execution_event_history
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -34,6 +35,9 @@ type Model struct {
 
 	executionEventRepository domain.ExecutionEventRepository
 	table                    table.Component
+
+	// orchestratorNames is shared with the callbacks of the table
+	orchestratorNames map[table.RowID]string
 }
 
 func WithActive() Option {
@@ -48,6 +52,8 @@ func NewModel(
 	executionEventRepository domain.ExecutionEventRepository,
 	opts ...Option,
 ) Model {
+	orchestratorNames := make(map[table.RowID]string)
+
 	model := Model{
 		soloCtx:                  soloCtx,
 		activeModel:              activeModel,
@@ -55,11 +61,15 @@ func NewModel(
 		width:                    defaultWidth,
 		height:                   defaultHeight,
 		executionEventRepository: executionEventRepository,
+		orchestratorNames:        orchestratorNames,
 		table: table.NewComponent(
 			table.WithRowChangeCallback(func(selectedRow table.RowID) func() tea.Msg {
+				orchestratorName := orchestratorNames[selectedRow]
+
 				return func() tea.Msg {
 					return messages.ExecutionEventHighlighted{
-						ExecutionEvent: string(selectedRow),
+						ExecutionEvent:   string(selectedRow),
+						OrchestratorName: orchestratorName,
 					}
 				}
 			}),
@@ -94,6 +104,7 @@ func NewModel(
 func (t Model) Init() tea.Cmd {
 	return func() tea.Msg {
 		rows := make([]table.Row, 0)
+		orchestratorNames := make(map[table.RowID]string)
 		basePath := t.soloCtx.Project.ResolveStateDirectory("audit_logs")
 
 		for id, eventData := range t.executionEventRepository.ReverseWalk(basePath, "event.json") {
@@ -107,6 +118,7 @@ func (t Model) Init() tea.Cmd {
 				return err
 			}
 
+			orchestratorNames[table.RowID(id)] = eventData.Orchestrator
 			rows = append(rows, table.Row{
 				ID: table.RowID(id),
 				Cells: []table.Cell{
@@ -120,7 +132,8 @@ func (t Model) Init() tea.Cmd {
 		}
 
 		return ExecutionEventHistoryDataLoaded{
-			rows: rows,
+			rows:              rows,
+			orchestratorNames: orchestratorNames,
 		}
 	}
 }
@@ -148,6 +161,8 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, cmd)
 
 	case ExecutionEventHistoryDataLoaded:
+		maps.Copy(t.orchestratorNames, m.orchestratorNames)
+
 		t.table, cmd = t.table.Update(table.SetRowsMsg{Rows: m.rows})
 		cmds = append(cmds, cmd)
 
