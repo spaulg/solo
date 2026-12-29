@@ -6,7 +6,7 @@ paths:
 # CLI command conventions
 
 - One file per command in `subcommand/`, exposing a constructor that takes the context and returns `*cobra.Command`. Register it in `root.go` under the matching group: `lifecycle`, `tooling` or `config`.
-- Commands stay thin: parse flags, build the control object through its `app.*Factory`, call one method. Logic belongs in `internal/pkg/host/app`.
+- Commands stay thin: parse flags, build the control object through its `app.*Factory`, call one method. Lifecycle commands, except `clean`, pass that method to `showProgress` instead, which runs it while showing its progress. Logic belongs in `internal/pkg/host/app`.
 - Return errors from `RunE`; `Execute` prints them and sets the exit code.
 - Flags are bound to variables local to the constructor, not package variables.
 

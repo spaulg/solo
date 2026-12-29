@@ -28,7 +28,7 @@ func NewStopCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return projectControl.Stop()
+			return showProgress(projectControl.Stop)
 		}),
 	}
 

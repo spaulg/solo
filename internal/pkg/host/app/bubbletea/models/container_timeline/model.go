@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -20,6 +21,8 @@ import (
 const outputFileSuffix = ".out"
 const headerHeight = 1
 
+type Option func(model *Model)
+
 type Model struct {
 	activeModel *layout.ActiveModel
 
@@ -29,6 +32,13 @@ type Model struct {
 
 	auditLogsPath string
 	logReader     domain.LogReader
+
+	// live is whether the timeline is that of the running command. It is then built from
+	// entries and received, which have every entry and the output of every step, by step
+	// ID, for all containers
+	live     bool
+	entries  []domain.TimelineEntry
+	received map[string][]byte
 
 	// selection is nil until a container is selected
 	selection     *selection
@@ -88,12 +98,21 @@ func DefaultKeyMap() KeyMap {
 	}
 }
 
+// WithLiveUpdates shows the timeline of the running command, from the messages about it.
+func WithLiveUpdates() Option {
+	return func(model *Model) {
+		model.live = true
+		model.received = make(map[string][]byte)
+	}
+}
+
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
 	logReader domain.LogReader,
+	opts ...Option,
 ) Model {
-	return Model{
+	model := Model{
 		modelID:       "container_timeline",
 		activeModel:   activeModel,
 		auditLogsPath: auditLogsPath,
@@ -102,6 +121,12 @@ func NewModel(
 		keyMap:        DefaultKeyMap(),
 		styles:        DefaultStyles(),
 	}
+
+	for _, opt := range opts {
+		opt(&model)
+	}
+
+	return model
 }
 
 func (t Model) Init() tea.Cmd {
@@ -124,6 +149,9 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			t.clear()
 		}
 
+	case messages.ContainerDeselected:
+		t.clear()
+
 	case messages.ContainerSelected:
 		cmd = t.selectContainer(m)
 
@@ -140,9 +168,28 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if t.activeModel.IsActive(t.modelID) {
 			cmd = t.handleKey(m)
 		}
+
+	default:
+		if t.live {
+			t.updateLive(msg)
+		}
 	}
 
 	return t, cmd
+}
+
+// updateLive handles the messages about the running command.
+func (t *Model) updateLive(msg tea.Msg) {
+	switch m := msg.(type) {
+	case messages.TimelineEntryReceived:
+		t.addEntry(m.Entry)
+
+	case messages.StepOutputReceived:
+		t.addOutput(m)
+
+	case messages.ExecutionEventEnded:
+		t.noWorkflows = len(domain.NewTimeline(t.entries).Containers) == 0
+	}
 }
 
 func (t *Model) resize(width int, height int) {
@@ -182,6 +229,15 @@ func (t *Model) selectContainer(m messages.ContainerSelected) tea.Cmd {
 		fullContainerName:  m.Container.FullName,
 	}
 	t.containerName = m.Container.Name
+
+	// Use what was received, because it can be newer than the message
+	if t.live {
+		t.updateWorkflows()
+		t.showReceivedOutput()
+
+		return nil
+	}
+
 	t.loading = true
 
 	for _, workflow := range m.Container.Workflows {
@@ -192,6 +248,80 @@ func (t *Model) selectContainer(m messages.ContainerSelected) tea.Cmd {
 	}
 
 	return t.load(*t.selection, m.Container.Workflows)
+}
+
+func (t *Model) addEntry(entry domain.TimelineEntry) {
+	t.entries = append(t.entries, entry)
+
+	if t.isSelected(entry.FullContainerName) {
+		t.updateWorkflows()
+	}
+}
+
+func (t *Model) addOutput(m messages.StepOutputReceived) {
+	t.received[m.StepID] = append(t.received[m.StepID], m.Output...)
+
+	if t.isSelected(m.FullContainerName) {
+		t.outputs[m.StepID] = stepOutput{content: formatOutput(t.received[m.StepID])}
+		t.discardBodies()
+		t.refresh()
+	}
+}
+
+func (t Model) isSelected(fullContainerName string) bool {
+	return t.selection != nil && t.selection.fullContainerName == fullContainerName
+}
+
+// updateWorkflows builds the workflows of the selected container from the entries
+// received. It keeps the selected workflow, and which workflows are expanded.
+func (t *Model) updateWorkflows() {
+	previous := t.workflows
+	previousIndex := t.selectedIndex
+	t.workflows = nil
+
+	for _, container := range domain.NewTimeline(t.entries).Containers {
+		if !t.isSelected(container.FullName) {
+			continue
+		}
+
+		for i, workflow := range container.Workflows {
+			expanded := startsExpanded(workflow.Status)
+
+			if j := indexOfWorkflow(previous, workflow); j >= 0 {
+				expanded = previous[j].expanded
+
+				if j == previousIndex {
+					t.selectedIndex = i
+				}
+			}
+
+			t.workflows = append(t.workflows, workflowView{timeline: workflow, expanded: expanded})
+		}
+	}
+
+	t.refresh()
+}
+
+// showReceivedOutput shows the output received before the container was selected.
+func (t *Model) showReceivedOutput() {
+	t.outputs = make(map[string]stepOutput)
+
+	for _, workflow := range t.workflows {
+		for _, step := range workflow.timeline.Steps {
+			t.outputs[step.ID] = stepOutput{content: formatOutput(t.received[step.ID])}
+		}
+	}
+
+	t.discardBodies()
+	t.refresh()
+}
+
+// indexOfWorkflow finds a workflow by its name and offset, because a workflow can run
+// more than once during a command. It returns -1 if there is none.
+func indexOfWorkflow(views []workflowView, workflow domain.WorkflowTimeline) int {
+	return slices.IndexFunc(views, func(view workflowView) bool {
+		return view.timeline.Name == workflow.Name && view.timeline.Offset == workflow.Offset
+	})
 }
 
 // startsExpanded draws attention to the workflows that did not go well.
@@ -247,10 +377,15 @@ func (t Model) readOutput(filePath string) (string, error) {
 		return "", err
 	}
 
+	return formatOutput(data), nil
+}
+
+// formatOutput converts all line endings to line feeds.
+func formatOutput(data []byte) string {
 	output := strings.ReplaceAll(string(data), "\r\n", "\n")
 	output = strings.ReplaceAll(output, "\r", "\n")
 
-	return strings.TrimSuffix(output, "\n"), nil
+	return strings.TrimSuffix(output, "\n")
 }
 
 func (t *Model) handleLoaded(m outputLoaded) {
