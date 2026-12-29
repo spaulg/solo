@@ -105,7 +105,8 @@ func (t *ContainerListModelTestSuite) enter(model tea.Model) (tea.Model, tea.Cmd
 
 // newEnteredModel returns a model that has the focus and its first container selected.
 func (t *ContainerListModelTestSuite) newEnteredModel(width int, height int) tea.Model {
-	model, cmd := t.enter(t.newLoadedModel(width, height))
+	model, _ := t.enter(t.newLoadedModel(width, height))
+	model, cmd := t.press(model, tea.KeyDown)
 	t.Equal("php-1", t.selectedName(cmd))
 
 	return model
@@ -121,6 +122,21 @@ func (t *ContainerListModelTestSuite) selectedName(cmd tea.Cmd) string {
 	t.Require().NotNil(selected.Container)
 
 	return selected.Container.Name
+}
+
+func (t *ContainerListModelTestSuite) assertDeselected(cmd tea.Cmd) {
+	t.Require().NotNil(cmd)
+	t.Equal(messages.ContainerDeselected{}, cmd())
+}
+
+// assertRootSelected checks that the root entry, and nothing else, is styled as selected.
+func (t *ContainerListModelTestSuite) assertRootSelected(model tea.Model) {
+	content := model.View().Content
+	t.Contains(content, DefaultStyles().Selected.Render("Containers"))
+
+	for _, container := range model.(Model).containers {
+		t.NotContains(content, DefaultStyles().Selected.Render(container.Name))
+	}
 }
 
 func (t *ContainerListModelTestSuite) assertNoContainers(cmd tea.Cmd) {
@@ -163,7 +179,7 @@ func (t *ContainerListModelTestSuite) TestView_ListsEachReplica() {
 	content := t.content(t.newLoadedModel(40, 10))
 
 	t.Equal(
-		[]string{"✓", "nginx-1", "✓", "php-1", "✓", "php-2", "✓", "php-3"},
+		[]string{"Containers", "✓", "nginx-1", "✓", "php-1", "✓", "php-2", "✓", "php-3"},
 		strings.Fields(content),
 	)
 	t.NotContains(content, workflowName)
@@ -175,7 +191,7 @@ func (t *ContainerListModelTestSuite) TestView_StatusesDifferWithoutColour() {
 	t.recordUnfinished(executionEventName, "php-3")
 
 	t.Equal(
-		[]string{"✓", "php-1", "✗", "php-2", "…", "php-3"},
+		[]string{"Containers", "✓", "php-1", "✗", "php-2", "…", "php-3"},
 		strings.Fields(t.content(t.newLoadedModel(40, 10))),
 	)
 }
@@ -213,7 +229,7 @@ func (t *ContainerListModelTestSuite) TestView_KeepsSelectionVisibleWhenNamesWra
 
 	model, _ := t.enter(t.newLoadedModel(12, 3))
 
-	for i := 2; i <= 4; i++ {
+	for i := 1; i <= 4; i++ {
 		var cmd tea.Cmd
 		model, cmd = t.press(model, tea.KeyDown)
 		t.Equal(fmt.Sprintf("a_long_service_name-%d", i), t.selectedName(cmd))
@@ -250,14 +266,14 @@ func (t *ContainerListModelTestSuite) TestUpdate_SelectsWithLetterKeys() {
 }
 
 func (t *ContainerListModelTestSuite) TestUpdate_StopsAtEnds() {
-	t.recordReplicas(2)
-	model := t.newEnteredModel(40, 10)
+	t.recordReplicas(1)
+	model, _ := t.enter(t.newLoadedModel(40, 10))
 
 	model, cmd := t.press(model, tea.KeyUp)
 	t.Nil(cmd)
 
 	model, cmd = t.press(model, tea.KeyDown)
-	t.Equal("php-2", t.selectedName(cmd))
+	t.Equal("php-1", t.selectedName(cmd))
 
 	_, cmd = t.press(model, tea.KeyDown)
 	t.Nil(cmd)
@@ -313,11 +329,43 @@ func (t *ContainerListModelTestSuite) TestUpdate_EnteredBeforeLoaded() {
 	model, cmd := t.enter(model)
 	t.Nil(cmd)
 
-	model, cmd = model.Update(loaded)
-	t.Equal("php-1", t.selectedName(cmd))
+	model, _ = model.Update(loaded)
+	t.assertRootSelected(model)
 
 	_, cmd = t.press(model, tea.KeyDown)
-	t.Equal("php-2", t.selectedName(cmd))
+	t.Equal("php-1", t.selectedName(cmd))
+}
+
+func (t *ContainerListModelTestSuite) TestUpdate_EntersAtRoot() {
+	t.recordReplicas(2)
+
+	model, cmd := t.enter(t.newLoadedModel(40, 10))
+	t.assertDeselected(cmd)
+	t.assertRootSelected(model)
+
+	// There is no timeline to move the focus to
+	_, cmd = t.press(model, tea.KeyEnter)
+	t.Nil(cmd)
+}
+
+func (t *ContainerListModelTestSuite) TestUpdate_ReturnsToRoot() {
+	t.recordReplicas(6)
+
+	model, cmd := t.press(t.newEnteredModel(40, 2), tea.KeyUp)
+	t.assertDeselected(cmd)
+	t.assertRootSelected(model)
+	t.True(t.activeModel.IsActive("container_list"))
+
+	_, cmd = t.press(model, tea.KeyDown)
+	t.Equal("php-1", t.selectedName(cmd))
+}
+
+func (t *ContainerListModelTestSuite) TestView_RootIsNotSelectedUntilEntered() {
+	t.recordReplicas(1)
+
+	content := t.newLoadedModel(40, 10).View().Content
+	t.Contains(content, "Containers")
+	t.NotContains(content, DefaultStyles().Selected.Render("Containers"))
 }
 
 func (t *ContainerListModelTestSuite) TestUpdate_LeftBeforeLoaded() {
@@ -347,4 +395,111 @@ func (t *ContainerListModelTestSuite) TestUpdate_WithoutContainers() {
 	_, cmd = t.press(model, tea.KeyEscape)
 	t.Require().NotNil(cmd)
 	t.Equal(messages.ExecutionEventDeselected{}, cmd())
+}
+
+func (t *ContainerListModelTestSuite) newLiveModel(width int, height int) tea.Model {
+	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates())
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
+
+	return model
+}
+
+// receive sends the start of a workflow with one step in each container.
+func (t *ContainerListModelTestSuite) receive(model tea.Model, containers ...string) tea.Model {
+	for _, container := range containers {
+		var cmd tea.Cmd
+		model, cmd = model.Update(messages.TimelineEntryReceived{Entry: domain.TimelineEntry{
+			Time:              time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC),
+			Kind:              domain.StepStartedEntry,
+			Container:         container,
+			FullContainerName: "test_project-" + container,
+			Workflow:          workflowName,
+			StepID:            container,
+		}})
+		t.Nil(cmd)
+	}
+
+	return model
+}
+
+func (t *ContainerListModelTestSuite) liveSelectedName(cmd tea.Cmd) string {
+	t.Require().NotNil(cmd)
+
+	selected, ok := cmd().(messages.ContainerSelected)
+	t.Require().True(ok)
+	t.Require().NotNil(selected.Container)
+
+	return selected.Container.Name
+}
+
+func (t *ContainerListModelTestSuite) TestLiveUpdates_RootStaysSelected() {
+	model := t.newLiveModel(40, 10)
+	t.True(t.activeModel.IsActive("container_list"))
+	t.Equal([]string{"Containers"}, strings.Fields(t.content(model)))
+	t.assertRootSelected(model)
+
+	model = t.receive(model, "php-1", "nginx-1")
+
+	t.Equal([]string{"Containers", "…", "nginx-1", "…", "php-1"}, strings.Fields(t.content(model)))
+	t.assertRootSelected(model)
+}
+
+func (t *ContainerListModelTestSuite) TestLiveUpdates_StatusChanges() {
+	successful := true
+	model := t.receive(t.newLiveModel(40, 10), "php-1")
+
+	model, _ = model.Update(messages.TimelineEntryReceived{Entry: domain.TimelineEntry{
+		Kind:              domain.WorkflowCompletedEntry,
+		Container:         "php-1",
+		FullContainerName: "test_project-php-1",
+		Workflow:          workflowName,
+		Successful:        &successful,
+	}})
+
+	t.Equal([]string{"Containers", "✓", "php-1"}, strings.Fields(t.content(model)))
+}
+
+func (t *ContainerListModelTestSuite) TestLiveUpdates_KeepsSelectedContainer() {
+	model := t.receive(t.newLiveModel(40, 10), "nginx-1", "php-1")
+	model, _ = t.press(model, tea.KeyDown)
+	model, cmd := t.press(model, tea.KeyDown)
+	t.Equal("php-1", t.liveSelectedName(cmd))
+
+	model = t.receive(model, "db-1")
+
+	content := model.View().Content
+	t.Contains(content, "db-1")
+	t.Contains(content, DefaultStyles().Selected.Render("php-1"))
+
+	_, cmd = t.press(model, tea.KeyUp)
+	t.Equal("nginx-1", t.liveSelectedName(cmd))
+}
+
+func (t *ContainerListModelTestSuite) TestLiveUpdates_Keys() {
+	for _, keys := range [][2]rune{{tea.KeyDown, tea.KeyUp}, {'j', 'k'}} {
+		model := t.receive(t.newLiveModel(40, 10), "nginx-1", "php-1")
+
+		model, cmd := t.press(model, keys[0])
+		t.Equal("nginx-1", t.liveSelectedName(cmd))
+
+		_, cmd = t.press(model, tea.KeyEnter)
+		t.Require().NotNil(cmd)
+		t.Equal(messages.TimelineFocused{}, cmd())
+
+		model, cmd = t.press(model, keys[1])
+		t.assertDeselected(cmd)
+		t.assertRootSelected(model)
+	}
+}
+
+func (t *ContainerListModelTestSuite) TestLiveUpdates_IgnoresEscape() {
+	model, _ := t.press(t.receive(t.newLiveModel(40, 10), "php-1"), tea.KeyDown)
+	content := model.View().Content
+	t.Contains(content, DefaultStyles().Selected.Render("php-1"))
+
+	model, cmd := t.press(model, tea.KeyEscape)
+
+	t.Nil(cmd)
+	t.Equal(content, model.View().Content)
+	t.True(t.activeModel.IsActive("container_list"))
 }

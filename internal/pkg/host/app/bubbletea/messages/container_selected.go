@@ -10,3 +10,7 @@ type ContainerSelected struct {
 	ExecutionEventName string
 	Container          *domain.ContainerTimeline
 }
+
+// ContainerDeselected reports that the selection moved to the root entry of the
+// container list, which is not a container.
+type ContainerDeselected struct{}

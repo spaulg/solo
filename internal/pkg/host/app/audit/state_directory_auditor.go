@@ -113,7 +113,7 @@ func (t *StateDirectoryAuditor) Publish(event events.Event) {
 		t.writeStepOutput(e)
 	}
 
-	if entry, ok := t.newTimelineEntry(event); ok {
+	if entry, ok := wf.NewTimelineEntry(event); ok {
 		t.appendTimelineEntry(entry)
 	}
 }
@@ -173,68 +173,4 @@ func (t *StateDirectoryAuditor) newRunCompletedEntry(completedAt time.Time, err 
 	}
 
 	return entry
-}
-
-// newTimelineEntry returns the entry that records an event, or false if the event
-// is not part of the timeline.
-func (t *StateDirectoryAuditor) newTimelineEntry(event events.Event) (domain.TimelineEntry, bool) {
-	switch e := event.(type) {
-	case *wf.StartedEvent:
-		return t.newWorkflowEntry(domain.WorkflowStartedEntry, e.BaseWorkflowEvent), true
-
-	case *wf.CompleteEvent:
-		entry := t.newWorkflowEntry(domain.WorkflowCompletedEntry, e.BaseWorkflowEvent)
-		entry.Successful = &e.Successful
-
-		return entry, true
-
-	case *wf.SkippedEvent:
-		entry := t.newWorkflowEntry(domain.WorkflowSkippedEntry, e.BaseWorkflowEvent)
-		entry.HasSteps = &e.HasSteps
-
-		return entry, true
-
-	case *wf.TimedOutEvent:
-		return t.newWorkflowEntry(domain.WorkflowTimedOutEntry, e.BaseWorkflowEvent), true
-
-	case *wf.ErrorEvent:
-		entry := t.newWorkflowEntry(domain.WorkflowConnectionLostEntry, e.BaseWorkflowEvent)
-		entry.Error = e.Err.Error()
-
-		return entry, true
-
-	case *wf.StepStartedEvent:
-		entry := t.newWorkflowEntry(domain.StepStartedEntry, e.BaseWorkflowEvent)
-		entry.StepID = e.StepID
-		entry.Name = e.Name
-		entry.Command = e.Command
-		entry.Arguments = e.Arguments
-		entry.WorkingDirectory = e.Cwd
-
-		return entry, true
-
-	case *wf.StepCompleteEvent:
-		entry := t.newWorkflowEntry(domain.StepCompletedEntry, e.BaseWorkflowEvent)
-		entry.StepID = e.StepID
-		entry.ExitCode = &e.ExitCode
-
-		return entry, true
-
-	default:
-		return domain.TimelineEntry{}, false
-	}
-}
-
-func (t *StateDirectoryAuditor) newWorkflowEntry(
-	kind domain.TimelineEntryKind,
-	event wf.BaseWorkflowEvent,
-) domain.TimelineEntry {
-	return domain.TimelineEntry{
-		Time:              event.OccurredAt,
-		Kind:              kind,
-		Service:           event.ServiceName,
-		Container:         event.ContainerName,
-		FullContainerName: event.FullContainerName,
-		Workflow:          event.WorkflowName.String(),
-	}
 }

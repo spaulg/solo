@@ -11,6 +11,14 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 )
 
+type Option func(options *options)
+
+// options are those of the sub models, which are created with them.
+type options struct {
+	containerList     []container_list.Option
+	containerTimeline []container_timeline.Option
+}
+
 type Model struct {
 	layoutManager *layout.Manager
 
@@ -21,12 +29,26 @@ type Model struct {
 	containerTimeline tea.Model
 }
 
+// WithLiveUpdates shows the running command, from the messages about it.
+func WithLiveUpdates() Option {
+	return func(options *options) {
+		options.containerList = append(options.containerList, container_list.WithLiveUpdates())
+		options.containerTimeline = append(options.containerTimeline, container_timeline.WithLiveUpdates())
+	}
+}
+
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
 	timelineRepository domain.TimelineRepository,
 	logReader domain.LogReader,
+	opts ...Option,
 ) Model {
+	var subModelOptions options
+	for _, opt := range opts {
+		opt(&subModelOptions)
+	}
+
 	return Model{
 		layoutManager: layout.NewLayoutManager(
 			layout.HorizontalLayoutDirection,
@@ -39,11 +61,13 @@ func NewModel(
 			activeModel,
 			auditLogsPath,
 			timelineRepository,
+			subModelOptions.containerList...,
 		),
 		containerTimeline: container_timeline.NewModel(
 			activeModel,
 			auditLogsPath,
 			logReader,
+			subModelOptions.containerTimeline...,
 		),
 	}
 }

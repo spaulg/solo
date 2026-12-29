@@ -635,3 +635,230 @@ func (t *ContainerTimelineModelTestSuite) TestView_HeaderShowsFocus() {
 
 	t.Contains(t.content(t.focus(model)), "php-1  enter to expand or collapse · esc to return")
 }
+
+func (t *ContainerTimelineModelTestSuite) newLiveModel(width int, height int) tea.Model {
+	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates())
+	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
+
+	return model
+}
+
+// receive sends an entry for a container, which happened some seconds after the first.
+func (t *ContainerTimelineModelTestSuite) receive(
+	model tea.Model,
+	container string,
+	seconds int,
+	entry domain.TimelineEntry,
+) tea.Model {
+	entry.Time = time.Date(2026, 12, 27, 9, 0, seconds, 0, time.UTC)
+	entry.Container = container
+	entry.FullContainerName = "test_project-" + container
+
+	model, cmd := model.Update(messages.TimelineEntryReceived{Entry: entry})
+	t.Nil(cmd)
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) receiveStep(
+	model tea.Model,
+	container string,
+	seconds int,
+	workflow string,
+	stepID string,
+) tea.Model {
+	return t.receive(model, container, seconds, domain.TimelineEntry{
+		Kind:     domain.StepStartedEntry,
+		Workflow: workflow,
+		StepID:   stepID,
+		Command:  "run-" + stepID,
+	})
+}
+
+func (t *ContainerTimelineModelTestSuite) receiveSuccess(
+	model tea.Model,
+	container string,
+	seconds int,
+	workflow string,
+) tea.Model {
+	successful := true
+
+	return t.receive(model, container, seconds, domain.TimelineEntry{
+		Kind:       domain.WorkflowCompletedEntry,
+		Workflow:   workflow,
+		Successful: &successful,
+	})
+}
+
+func (t *ContainerTimelineModelTestSuite) selectLive(model tea.Model, name string) tea.Model {
+	model, cmd := model.Update(messages.ContainerSelected{
+		Container: &domain.ContainerTimeline{Name: name, FullName: "test_project-" + name},
+	})
+	t.Nil(cmd)
+
+	return model
+}
+
+// newLiveWorkflowsModel returns a focused model with three workflows. The last is running.
+func (t *ContainerTimelineModelTestSuite) newLiveWorkflowsModel(height int) tea.Model {
+	model := t.newLiveModel(120, height)
+
+	for i, workflow := range []string{"first", "second"} {
+		model = t.receiveStep(model, "php-1", i, workflow, workflow)
+		model = t.receiveSuccess(model, "php-1", i, workflow)
+	}
+
+	model = t.focus(t.selectLive(model, "php-1"))
+	model = t.receiveStep(model, "php-1", 2, "third", "third")
+	t.Require().Len(model.(Model).workflows, 3)
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ShowsSelectedContainer() {
+	model := t.receiveStep(t.newLiveModel(120, 20), "php-1", 0, "first", "a")
+	t.Contains(t.content(model), "Select a container to view its timeline")
+
+	model = t.selectLive(model, "php-1")
+	t.Equal("▾ … first incomplete · 1 step · +0.0s", t.heading(model, "first"))
+	t.Contains(t.content(model), "not finished")
+
+	model = t.receiveStep(model, "php-2", 1, "other", "b")
+	t.NotContains(t.content(model), "other")
+
+	exitCode := uint8(3)
+	model = t.receive(model, "php-1", 2, domain.TimelineEntry{
+		Kind: domain.StepCompletedEntry, Workflow: "first", StepID: "a", ExitCode: &exitCode,
+	})
+	t.Contains(t.content(model), "exit: 3, took 2.0s")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_KeepsSelectionAndFocus() {
+	// The first workflow is shown once it has a step, before those that started later
+	model := t.newLiveModel(120, 20)
+	model = t.receive(model, "php-1", 0, domain.TimelineEntry{Kind: domain.WorkflowStartedEntry, Workflow: "first"})
+	model = t.receiveStep(model, "php-1", 1, "second", "b")
+	model = t.receiveStep(model, "php-1", 2, "third", "c")
+	model = t.press(t.focus(t.selectLive(model, "php-1")), tea.KeyDown)
+	t.Equal("third", t.selectedName(model))
+
+	model = t.receiveStep(model, "php-1", 3, "first", "a")
+
+	t.Len(model.(Model).workflows, 3)
+	t.Equal("third", t.selectedName(model))
+	t.True(t.activeModel.IsActive("container_timeline"))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_StaysCollapsed() {
+	model := t.newLiveModel(120, 20)
+	model = t.receiveStep(model, "php-1", 0, "first", "a")
+	model = t.focus(t.selectLive(model, "php-1"))
+	t.Equal([]string{"first"}, t.expandedNames(model))
+
+	model = t.press(model, tea.KeyEnter)
+	model = t.receiveStep(model, "php-1", 1, "first", "b")
+
+	t.Contains(t.heading(model, "first"), "2 steps")
+	t.Empty(t.expandedNames(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_StaysExpanded() {
+	model := t.receiveStep(t.newLiveModel(120, 20), "php-1", 0, "first", "a")
+	model = t.selectLive(model, "php-1")
+
+	model = t.receiveSuccess(model, "php-1", 1, "first")
+
+	t.Contains(t.heading(model, "first"), "succeeded")
+	t.Equal([]string{"first"}, t.expandedNames(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_SelectionAndToggleKeys() {
+	for _, keys := range [][2]rune{{tea.KeyDown, tea.KeyUp}, {'j', 'k'}} {
+		model := t.newLiveWorkflowsModel(20)
+		t.Equal("first", t.selectedName(model))
+
+		model = t.press(model, keys[0])
+		t.Equal("second", t.selectedName(model))
+
+		model = t.press(model, tea.KeyEnter)
+		t.Equal([]string{"second", "third"}, t.expandedNames(model))
+
+		model = t.press(model, keys[1])
+		t.Equal("first", t.selectedName(model))
+	}
+
+	_, cmd := t.newLiveWorkflowsModel(20).Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	t.Require().NotNil(cmd)
+	t.Equal(messages.TimelineUnfocused{}, cmd())
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ScrollKeys() {
+	const height = 4
+
+	for _, keys := range [][2]tea.KeyPressMsg{
+		{{Code: tea.KeyEnd}, {Code: tea.KeyHome}},
+		{{Code: 'G', Text: "G"}, {Code: 'g', Text: "g"}},
+		{{Code: tea.KeyPgDown}, {Code: tea.KeyPgUp}},
+		{{Code: 'd', Text: "d"}, {Code: 'u', Text: "u"}},
+	} {
+		model := t.newLiveWorkflowsModel(height)
+		top := t.timelineLines(model)
+		t.True(strings.Contains(top[0], "first"))
+
+		model, _ = model.Update(keys[0])
+		t.NotEqual(top, t.timelineLines(model))
+
+		model, _ = model.Update(keys[1])
+		t.Equal(top, t.timelineLines(model))
+	}
+}
+
+func (t *ContainerTimelineModelTestSuite) receiveOutput(
+	model tea.Model,
+	container string,
+	stepID string,
+	output string,
+) tea.Model {
+	model, cmd := model.Update(messages.StepOutputReceived{
+		FullContainerName: "test_project-" + container,
+		StepID:            stepID,
+		Output:            output,
+	})
+	t.Nil(cmd)
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ShowsOutputOfUnfinishedStep() {
+	model := t.receiveStep(t.newLiveModel(120, 20), "php-1", 0, "first", "a")
+	model = t.selectLive(model, "php-1")
+	t.Contains(t.content(model), "(no output)")
+
+	model = t.receiveOutput(model, "php-1", "a", "line 1\r\n")
+	t.Contains(t.content(model), "not finished")
+	t.Equal("      line 1", t.shownLines(model)[2])
+
+	// A line ending can be split between two messages
+	model = t.receiveOutput(model, "php-1", "a", "line 2\r")
+	model = t.receiveOutput(model, "php-1", "a", "\nline 3")
+	t.Equal([]string{"      line 1", "      line 2", "      line 3"}, t.shownLines(model)[2:])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ShowsOutputReceivedBeforeSelection() {
+	model := t.receiveStep(t.newLiveModel(120, 20), "php-1", 0, "first", "a")
+	model = t.receiveStep(model, "php-2", 0, "first", "b")
+	model = t.selectLive(model, "php-1")
+
+	model = t.receiveOutput(model, "php-1", "a", "output of php-1\n")
+	model = t.receiveOutput(model, "php-2", "b", "output of php-2\n")
+	t.Contains(t.content(model), "output of php-1")
+	t.NotContains(t.content(model), "output of php-2")
+
+	model = t.selectLive(model, "php-2")
+	t.NotContains(t.content(model), "output of php-1")
+	t.Contains(t.content(model), "output of php-2")
+
+	// It is still shown after returning to the first container
+	model = t.selectLive(model, "php-1")
+	t.Contains(t.content(model), "output of php-1")
+}

@@ -107,7 +107,19 @@ func (t *ViewTestSuite) TestUpdate_MovesFocusBetweenPanes() {
 	t.Contains(content, "✓ php-2")
 	t.Contains(content, commandsFocused)
 
-	t.Contains(t.press(tea.KeyEnter), "php-1"+listFocused)
+	// The root entry is selected first, which has no timeline
+	content = t.press(tea.KeyEnter)
+	t.Contains(content, commandsFocused)
+	t.NotContains(content, listFocused)
+
+	t.Contains(t.press(tea.KeyDown), "php-1"+listFocused)
+
+	// Moving back to the root entry keeps the focus in the list
+	content = t.press(tea.KeyUp)
+	t.Contains(content, commandsFocused)
+	t.NotContains(content, listFocused)
+
+	t.Contains(t.press(tea.KeyDown), "php-1"+listFocused)
 	t.Contains(t.press(tea.KeyDown), "php-2"+listFocused)
 
 	content = t.press(tea.KeyEnter)

@@ -3,6 +3,7 @@ package container_list
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -15,6 +16,13 @@ import (
 )
 
 const timelineFile = "events.jsonl"
+const rootName = "Containers"
+
+// rootIndex is the selected index when no container is selected. The root entry is then
+// selected if a command has been entered, and nothing is if it has not.
+const rootIndex = -1
+
+type Option func(model *Model)
 
 type Model struct {
 	activeModel *layout.ActiveModel
@@ -26,13 +34,17 @@ type Model struct {
 	auditLogsPath      string
 	timelineRepository domain.TimelineRepository
 
+	// live is whether the containers are those of the running command. They are then
+	// built from entries, which has every entry received
+	live    bool
+	entries []domain.TimelineEntry
+
 	executionEventName string
 	containers         []domain.ContainerTimeline
 	loaded             bool
 	err                error
 
-	// entered is set from when a command is selected until it is left again. Containers
-	// load asynchronously, so it tells handleLoaded whether to select the first one
+	// entered is set from when a command is selected until it is left again
 	entered       bool
 	selectedIndex int
 
@@ -74,20 +86,37 @@ func DefaultKeyMap() KeyMap {
 	}
 }
 
+// WithLiveUpdates lists the containers of the running command, from the messages about it.
+func WithLiveUpdates() Option {
+	return func(model *Model) {
+		model.live = true
+		model.loaded = true
+		model.entered = true
+		model.activeModel.SetActiveModel(model.modelID)
+	}
+}
+
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
 	timelineRepository domain.TimelineRepository,
+	opts ...Option,
 ) Model {
-	return Model{
+	model := Model{
 		modelID:            "container_list",
 		activeModel:        activeModel,
 		auditLogsPath:      auditLogsPath,
 		timelineRepository: timelineRepository,
-		selectedIndex:      -1,
+		selectedIndex:      rootIndex,
 		keyMap:             DefaultKeyMap(),
 		styles:             DefaultStyles(),
 	}
+
+	for _, opt := range opts {
+		opt(&model)
+	}
+
+	return model
 }
 
 func (t Model) Init() tea.Cmd {
@@ -109,10 +138,15 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case messages.ExecutionEventSelected:
 		t.activeModel.SetActiveModel(t.modelID)
 		t.entered = true
-		cmd = t.selectFirst()
+		cmd = t.selectRoot()
 
 	case messages.TimelineUnfocused:
 		t.activeModel.SetActiveModel(t.modelID)
+
+	case messages.TimelineEntryReceived:
+		if t.live {
+			t.addEntry(m.Entry)
+		}
 
 	case containersLoaded:
 		cmd = t.handleLoaded(m)
@@ -133,7 +167,7 @@ func (t *Model) clear() {
 	t.containers = nil
 	t.loaded = false
 	t.err = nil
-	t.selectedIndex = -1
+	t.selectedIndex = rootIndex
 	t.scrollOffset = 0
 }
 
@@ -167,49 +201,72 @@ func (t *Model) handleLoaded(m containersLoaded) tea.Cmd {
 	// Report that there are no containers straight away, so that the panes are not
 	// left empty until the command is selected
 	if t.entered || len(t.containers) == 0 {
-		return t.selectFirst()
+		return t.selectRoot()
 	}
 
 	return nil
 }
 
-// selectFirst selects the first container, or reports that there are none. It does
+// addEntry updates the containers, and keeps the same one selected.
+func (t *Model) addEntry(entry domain.TimelineEntry) {
+	selectedName := ""
+	if t.selectedIndex != rootIndex {
+		selectedName = t.containers[t.selectedIndex].FullName
+	}
+
+	t.entries = append(t.entries, entry)
+	t.containers = domain.NewTimeline(t.entries).Containers
+
+	if t.selectedIndex != rootIndex {
+		t.selectedIndex = slices.IndexFunc(t.containers, func(container domain.ContainerTimeline) bool {
+			return container.FullName == selectedName
+		})
+	}
+}
+
+// selectRoot selects the root entry, or reports that there are no containers. It does
 // nothing until the containers have loaded.
-func (t *Model) selectFirst() tea.Cmd {
+func (t *Model) selectRoot() tea.Cmd {
 	if !t.loaded || t.err != nil {
 		return nil
 	}
 
-	if len(t.containers) > 0 {
-		t.selectedIndex = 0
+	t.selectedIndex = rootIndex
+
+	if len(t.containers) == 0 {
+		return t.containerSelectedCmd()
 	}
 
-	return t.containerSelectedCmd()
+	return containerDeselectedCmd
 }
 
 func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if key.Matches(msg, t.keyMap.Escape) {
+		// There is no list of commands to return to
+		if t.live {
+			return nil
+		}
+
 		t.entered = false
-		t.selectedIndex = -1
+		t.selectedIndex = rootIndex
 
 		return func() tea.Msg {
 			return messages.ExecutionEventDeselected{}
 		}
 	}
 
-	// Nothing to navigate if there are no containers
-	if t.selectedIndex < 0 {
-		return nil
-	}
-
 	switch {
-	case key.Matches(msg, t.keyMap.Enter):
+	case key.Matches(msg, t.keyMap.Enter) && t.selectedIndex != rootIndex:
 		return func() tea.Msg {
 			return messages.TimelineFocused{}
 		}
 
-	case key.Matches(msg, t.keyMap.LineUp) && t.selectedIndex > 0:
+	case key.Matches(msg, t.keyMap.LineUp) && t.selectedIndex != rootIndex:
 		t.selectedIndex--
+
+		if t.selectedIndex == rootIndex {
+			return containerDeselectedCmd
+		}
 
 		return t.containerSelectedCmd()
 
@@ -222,9 +279,13 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+func containerDeselectedCmd() tea.Msg {
+	return messages.ContainerDeselected{}
+}
+
 func (t Model) containerSelectedCmd() tea.Cmd {
 	selected := messages.ContainerSelected{ExecutionEventName: t.executionEventName}
-	if t.selectedIndex >= 0 {
+	if t.selectedIndex != rootIndex {
 		selected.Container = &t.containers[t.selectedIndex]
 	}
 
@@ -247,7 +308,7 @@ func (t Model) View() tea.View {
 	)
 }
 
-// scrollToSelection scrolls the least distance needed to show the selected container.
+// scrollToSelection scrolls the least distance needed to show the selected entry.
 func (t *Model) scrollToSelection() {
 	lines, selectionStart, selectionEnd := t.renderLines()
 
@@ -261,15 +322,29 @@ func (t *Model) scrollToSelection() {
 }
 
 // renderLines renders the whole list, wrapped to the width of the pane. It also
-// returns the range of lines taken by the selected container, which is empty when
+// returns the range of lines taken by the selected entry, which is empty when
 // nothing is selected.
 func (t Model) renderLines() ([]string, int, int) {
 	if t.err != nil {
 		return t.wrap(t.styles.Error.Render(t.err.Error())), 0, 0
 	}
 
-	var lines []string
+	if !t.loaded {
+		return nil, 0, 0
+	}
+
+	root := rootName
+	rootSelected := t.entered && t.selectedIndex == rootIndex
+	if rootSelected {
+		root = t.styles.Selected.Render(root)
+	}
+
+	lines := t.wrap(" " + root)
 	selectionStart, selectionEnd := 0, 0
+
+	if rootSelected {
+		selectionEnd = len(lines)
+	}
 
 	for i, container := range t.containers {
 		name := container.Name
