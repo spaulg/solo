@@ -7,6 +7,7 @@ import (
 )
 
 type Orchestrator interface {
+	Name() string
 	ComposeUp(serviceNames []string) error
 	ComposeStop(serviceNames []string) error
 	ComposeDown(serviceNames []string) error

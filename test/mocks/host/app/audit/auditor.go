@@ -14,7 +14,7 @@ func (m *MockAuditor) Publish(event events.Event) {
 	m.Called(event)
 }
 
-func (m *MockAuditor) RecordExecutionEvent(callback func() error) error {
-	_ = m.Called(callback)
+func (m *MockAuditor) RecordExecutionEvent(orchestratorName string, callback func() error) error {
+	_ = m.Called(orchestratorName, callback)
 	return callback()
 }

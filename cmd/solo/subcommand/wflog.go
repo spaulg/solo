@@ -1,12 +1,10 @@
 package subcommand
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/views/workflow_log"
-
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
 )
 

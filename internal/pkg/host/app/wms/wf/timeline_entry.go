@@ -1,8 +1,10 @@
 package wf
 
 import (
+	progress2 "github.com/spaulg/solo/internal/pkg/common/domain/container/progress"
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/events"
+	"github.com/spaulg/solo/internal/pkg/host/infra/container/progress"
 )
 
 // NewTimelineEntry returns the entry that records an event, or false if the event
@@ -51,8 +53,57 @@ func NewTimelineEntry(event events.Event) (domain.TimelineEntry, bool) {
 		return entry, true
 
 	default:
+		return newOrchestratorEntry(event)
+	}
+}
+
+// newOrchestratorEntry returns the entry that records an event from the orchestrator.
+func newOrchestratorEntry(event events.Event) (domain.TimelineEntry, bool) {
+	switch e := event.(type) {
+	case *progress.OrchestratorFailedEvent:
+		return domain.TimelineEntry{
+			Time:  e.OccurredAt,
+			Kind:  domain.OrchestratorFailedEntry,
+			Error: e.Message,
+		}, true
+
+	case *progress.ComposeProgressEvent:
+		return newActionEntry(e)
+
+	default:
 		return domain.TimelineEntry{}, false
 	}
+}
+
+func newActionEntry(event *progress.ComposeProgressEvent) (domain.TimelineEntry, bool) {
+	entry := domain.TimelineEntry{
+		Time:         event.OccurredAt,
+		ResourceType: event.EntityType.String(),
+	}
+
+	switch event.Status {
+	case progress2.InProgress:
+		entry.Kind = domain.ActionStartedEntry
+	case progress2.Complete:
+		entry.Kind = domain.ActionCompletedEntry
+	case progress2.Failed:
+		entry.Kind = domain.ActionFailedEntry
+	default:
+		return domain.TimelineEntry{}, false
+	}
+
+	if event.Action != progress2.Unknown {
+		entry.Action = event.Action.String()
+	}
+
+	if event.EntityType == progress2.Container {
+		entry.Container = event.ProjectEntityName
+		entry.FullContainerName = event.FullEntityName
+	} else {
+		entry.Resource = event.ProjectEntityName
+	}
+
+	return entry, true
 }
 
 func newWorkflowEntry(

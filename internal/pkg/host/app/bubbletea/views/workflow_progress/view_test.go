@@ -13,15 +13,18 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/suite"
 
+	progress2 "github.com/spaulg/solo/internal/pkg/common/domain/container/progress"
 	workflowcommon "github.com/spaulg/solo/internal/pkg/common/domain/wms"
 	"github.com/spaulg/solo/internal/pkg/host/app/audit"
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/layout"
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/messages"
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/models/execution_event_overview"
+	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/subscribers"
 	"github.com/spaulg/solo/internal/pkg/host/app/context"
 	"github.com/spaulg/solo/internal/pkg/host/app/wms/wf"
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 	"github.com/spaulg/solo/internal/pkg/host/domain/events"
+	"github.com/spaulg/solo/internal/pkg/host/infra/container/progress"
 	"github.com/spaulg/solo/internal/pkg/host/infra/repository"
 	"github.com/spaulg/solo/test/mocks/host/domain/compose"
 )
@@ -43,17 +46,17 @@ type ViewTestSuite struct {
 	// now is the time given by the clock, and of the start of the command
 	now       time.Time
 	view      tea.Model
-	forwarder *EventForwarder
+	forwarder *subscribers.EventForwarder
 }
 
 func (t *ViewTestSuite) SetupTest() {
 	t.now = time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	t.forwarder = NewEventForwarder(t.send)
+	t.forwarder = subscribers.NewEventForwarder(t.send)
 	t.newView(func() error { return nil })
 }
 
 func (t *ViewTestSuite) newView(command func() error) {
-	t.view = NewView(command, func() time.Time { return t.now })
+	t.view = NewView("Docker", command, func() time.Time { return t.now })
 	t.send(tea.WindowSizeMsg{Width: width, Height: height})
 }
 
@@ -149,6 +152,23 @@ func (t *ViewTestSuite) newBaseEvent(
 	}
 }
 
+func (t *ViewTestSuite) newProgressEvent(
+	entityType progress2.ProgressEntityTypeName,
+	name string,
+	action progress2.ComposeProgressAction,
+	status progress2.ComposeProgressStatus,
+	seconds int,
+) *progress.ComposeProgressEvent {
+	return &progress.ComposeProgressEvent{
+		OccurredAt:        t.now.Add(time.Duration(seconds) * time.Second),
+		Action:            action,
+		EntityType:        entityType,
+		FullEntityName:    "test_project-" + name,
+		ProjectEntityName: name,
+		Status:            status,
+	}
+}
+
 func (t *ViewTestSuite) newStepStarted(
 	container string,
 	workflow workflowcommon.WorkflowName,
@@ -215,7 +235,7 @@ func (t *ViewTestSuite) record(stateDirectory string, published []events.Event) 
 		func() time.Time { return t.now },
 	)
 
-	t.Require().NoError(auditor.RecordExecutionEvent(func() error {
+	t.Require().NoError(auditor.RecordExecutionEvent("Docker", func() error {
 		for _, event := range published {
 			auditor.Publish(event)
 		}
@@ -229,7 +249,15 @@ func (t *ViewTestSuite) record(stateDirectory string, published []events.Event) 
 func (t *ViewTestSuite) TestView_MatchesRecordedCommand() {
 	const executionEventName = "2026-12-27T09-00-00Z"
 
-	var published []events.Event
+	published := []events.Event{
+		t.newProgressEvent(progress2.Image, "php", progress2.Build, progress2.InProgress, 0),
+		t.newProgressEvent(progress2.Image, "php", progress2.Build, progress2.Complete, 1),
+		t.newProgressEvent(progress2.Container, "php-1", progress2.Create, progress2.InProgress, 1),
+		t.newProgressEvent(progress2.Container, "php-1", progress2.Create, progress2.Complete, 1),
+		t.newProgressEvent(progress2.Container, "db-3", progress2.Start, progress2.InProgress, 1),
+		t.newProgressEvent(progress2.Container, "db-3", progress2.Unknown, progress2.Failed, 2),
+		&progress.OrchestratorFailedEvent{OccurredAt: t.now.Add(2 * time.Second), Message: "mock error"},
+	}
 	published = append(published, t.newWorkflowEvents("nginx-1", workflowcommon.PreExecuteContainer, 1, 0)...)
 	published = append(published, t.newWorkflowEvents("php-1", workflowcommon.PreExecuteContainer, 1, 0)...)
 	published = append(published, t.newWorkflowEvents("php-1", workflowcommon.PostExecuteContainer, 3, 7)...)
@@ -253,14 +281,29 @@ func (t *ViewTestSuite) TestView_MatchesRecordedCommand() {
 		repository.NewAppendFileStore(),
 	)
 	recorded = t.sendTo(recorded, messages.ComponentSizeMsg{Width: width, Height: height - headingHeight})
-	recorded = t.sendTo(recorded, messages.ExecutionEventHighlighted{ExecutionEvent: executionEventName})
+	recorded = t.sendTo(recorded, messages.ExecutionEventHighlighted{
+		ExecutionEvent:   executionEventName,
+		OrchestratorName: "Docker",
+	})
 	recorded = t.sendTo(recorded, messages.ExecutionEventSelected{ExecutionEvent: executionEventName})
 
 	t.start()
 	t.publish(published...)
 	t.send(messages.ExecutionEventEnded{})
 
-	for _, expected := range []string{rootMessage, "db-1  enter", "db-2  enter", "nginx-1  enter", "php-1  enter"} {
+	t.press(tea.KeyUp)
+	recorded = t.sendTo(recorded, tea.KeyPressMsg{Code: tea.KeyUp})
+	t.Contains(t.content(), "mock error")
+
+	for _, expected := range []string{
+		"Orchestrator (Docker)  enter",
+		rootMessage,
+		"db-1  enter",
+		"db-2  enter",
+		"db-3  enter",
+		"nginx-1  enter",
+		"php-1  enter",
+	} {
 		heading, panes, found := strings.Cut(t.view.View().Content, "\n")
 		t.Require().True(found)
 		t.Contains(ansi.Strip(heading), "Workflow Progress")
@@ -270,6 +313,21 @@ func (t *ViewTestSuite) TestView_MatchesRecordedCommand() {
 		t.press(tea.KeyDown)
 		recorded = t.sendTo(recorded, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
+}
+
+func (t *ViewTestSuite) TestView_ShowsBuildInProgress() {
+	t.start()
+	t.publish(
+		t.newProgressEvent(progress2.Image, "php", progress2.Build, progress2.InProgress, 1),
+	)
+
+	content := t.press(tea.KeyUp)
+	t.Contains(content, "Orchestrator (Docker)  enter")
+	t.Regexp(`… Building image php\s+in progress · \+1\.0s`, content)
+
+	t.publish(t.newProgressEvent(progress2.Image, "php", progress2.Build, progress2.Complete, 9))
+
+	t.Regexp(`✓ Building image php\s+done · \+1\.0s`, t.content())
 }
 
 func (t *ViewTestSuite) TestView_FitsWindow() {
@@ -369,6 +427,7 @@ func (t *ViewTestSuite) TestInit_RunsCommand() {
 func (t *ViewTestSuite) TestInit_SendsStartBeforeCommand() {
 	var order []string
 	t.view = NewView(
+		"Docker",
 		func() error {
 			order = append(order, "command")
 

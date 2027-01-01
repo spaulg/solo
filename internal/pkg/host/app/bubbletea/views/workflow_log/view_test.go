@@ -31,8 +31,8 @@ type ViewTestSuite struct {
 func (t *ViewTestSuite) SetupTest() {
 	t.auditLogsPath = t.T().TempDir()
 
-	t.recordCommand("2026-12-27T09-00-00.1Z", "nginx-1")
-	t.recordCommand("2026-12-27T10-00-00.1Z", "php-1", "php-2")
+	t.recordCommand("2026-12-27T09-00-00.1Z", "", "nginx-1")
+	t.recordCommand("2026-12-27T10-00-00.1Z", "Docker", "php-1", "php-2")
 
 	mockProject := &compose.MockProject{}
 	mockProject.On("ResolveStateDirectory", "audit_logs").Return(t.auditLogsPath)
@@ -46,8 +46,8 @@ func (t *ViewTestSuite) SetupTest() {
 }
 
 // recordCommand records a command that ran a workflow in each container.
-func (t *ViewTestSuite) recordCommand(id string, containers ...string) {
-	event := domain.NewExecutionEvent("solo start", []string{})
+func (t *ViewTestSuite) recordCommand(id string, orchestratorName string, containers ...string) {
+	event := domain.NewExecutionEvent("solo start", []string{}, orchestratorName)
 	event.MarkComplete(nil)
 	t.Require().NoError(repository.NewJSONFileRepository[*domain.ExecutionEvent]().Save(
 		filepath.Join(t.auditLogsPath, id, "event.json"),
@@ -133,4 +133,13 @@ func (t *ViewTestSuite) TestUpdate_MovesFocusBetweenPanes() {
 	content = t.press(tea.KeyDown)
 	t.Contains(content, "✓ nginx-1")
 	t.NotContains(content, "php-2")
+}
+
+func (t *ViewTestSuite) TestView_ShowsOrchestratorOfHighlightedCommand() {
+	t.Contains(ansi.Strip(t.view.View().Content), "Orchestrator (Docker)")
+
+	// The orchestrator of the other command was not recorded
+	content := t.press(tea.KeyDown)
+	t.Contains(content, "Orchestrator")
+	t.NotContains(content, "Orchestrator (")
 }

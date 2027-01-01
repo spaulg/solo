@@ -46,6 +46,7 @@ type Model struct {
 	containerName string
 	workflows     []workflowView
 	outputs       map[string]stepOutput
+	errors        []string
 	loading       bool
 	selectedIndex int
 
@@ -155,6 +156,9 @@ func (t Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case messages.ContainerSelected:
 		cmd = t.selectContainer(m)
 
+	case messages.OrchestratorSelected:
+		t.selectOrchestrator(m)
+
 	case outputLoaded:
 		t.handleLoaded(m)
 
@@ -188,7 +192,7 @@ func (t *Model) updateLive(msg tea.Msg) {
 		t.addOutput(m)
 
 	case messages.ExecutionEventEnded:
-		t.noWorkflows = len(domain.NewTimeline(t.entries).Containers) == 0
+		t.noWorkflows = t.selection == nil && len(domain.NewTimeline(t.entries).Containers) == 0
 	}
 }
 
@@ -210,6 +214,7 @@ func (t *Model) clear() {
 	t.containerName = ""
 	t.workflows = nil
 	t.outputs = nil
+	t.errors = nil
 	t.loading = false
 	t.selectedIndex = 0
 	t.refresh()
@@ -239,15 +244,30 @@ func (t *Model) selectContainer(m messages.ContainerSelected) tea.Cmd {
 	}
 
 	t.loading = true
-
-	for _, workflow := range m.Container.Workflows {
-		t.workflows = append(t.workflows, workflowView{
-			timeline: workflow,
-			expanded: startsExpanded(workflow.Status),
-		})
-	}
+	t.workflows = newWorkflowViews(m.Container.Workflows, m.Container.Actions)
 
 	return t.load(*t.selection, m.Container.Workflows)
+}
+
+func (t *Model) selectOrchestrator(m messages.OrchestratorSelected) {
+	t.clear()
+	t.selection = &selection{executionEventName: m.ExecutionEventName, orchestrator: true}
+	t.containerName = domain.OrchestratorTitle(m.OrchestratorName)
+
+	// Use what was received, because it can be newer than the message
+	if t.live {
+		t.updateWorkflows()
+
+		return
+	}
+
+	t.showOrchestrator(m.Orchestrator)
+	t.refresh()
+}
+
+func (t *Model) showOrchestrator(orchestrator domain.OrchestratorTimeline) {
+	t.workflows = newWorkflowViews(nil, orchestrator.Actions)
+	t.errors = orchestrator.Errors
 }
 
 func (t *Model) addEntry(entry domain.TimelineEntry) {
@@ -268,34 +288,62 @@ func (t *Model) addOutput(m messages.StepOutputReceived) {
 	}
 }
 
+// isSelected is given no name for what belongs to the orchestrator.
 func (t Model) isSelected(fullContainerName string) bool {
 	return t.selection != nil && t.selection.fullContainerName == fullContainerName
 }
 
-// updateWorkflows builds the workflows of the selected container from the entries
-// received. It keeps the selected workflow, and which workflows are expanded.
+func (t Model) isOrchestratorSelected() bool {
+	return t.selection != nil && t.selection.orchestrator
+}
+
+// newWorkflowViews combines workflows and actions, in the order in which they began. Each
+// is already in that order.
+func newWorkflowViews(workflows []domain.WorkflowTimeline, actions []domain.ActionTimeline) []workflowView {
+	views := make([]workflowView, 0, len(workflows)+len(actions))
+
+	for _, workflow := range workflows {
+		for len(actions) > 0 && actions[0].Offset <= workflow.Offset {
+			views = append(views, workflowView{action: &actions[0]})
+			actions = actions[1:]
+		}
+
+		views = append(views, workflowView{timeline: workflow, expanded: startsExpanded(workflow.Status)})
+	}
+
+	for i := range actions {
+		views = append(views, workflowView{action: &actions[i]})
+	}
+
+	return views
+}
+
+// updateWorkflows builds what is shown for the selection from the entries received. It keeps the selected workflow, and which workflows are expanded.
 func (t *Model) updateWorkflows() {
 	previous := t.workflows
 	previousIndex := t.selectedIndex
 	t.workflows = nil
 
-	for _, container := range domain.NewTimeline(t.entries).Containers {
+	timeline := domain.NewTimeline(t.entries)
+	if t.isOrchestratorSelected() {
+		t.showOrchestrator(timeline.Orchestrator)
+	}
+
+	for _, container := range timeline.Containers {
 		if !t.isSelected(container.FullName) {
 			continue
 		}
 
-		for i, workflow := range container.Workflows {
-			expanded := startsExpanded(workflow.Status)
+		t.workflows = newWorkflowViews(container.Workflows, container.Actions)
+	}
 
-			if j := indexOfWorkflow(previous, workflow); j >= 0 {
-				expanded = previous[j].expanded
+	for i := range t.workflows {
+		if j := indexOfWorkflow(previous, t.workflows[i]); j >= 0 {
+			t.workflows[i].expanded = previous[j].expanded
 
-				if j == previousIndex {
-					t.selectedIndex = i
-				}
+			if j == previousIndex {
+				t.selectedIndex = i
 			}
-
-			t.workflows = append(t.workflows, workflowView{timeline: workflow, expanded: expanded})
 		}
 	}
 
@@ -316,11 +364,11 @@ func (t *Model) showReceivedOutput() {
 	t.refresh()
 }
 
-// indexOfWorkflow finds a workflow by its name and offset, because a workflow can run
-// more than once during a command. It returns -1 if there is none.
-func indexOfWorkflow(views []workflowView, workflow domain.WorkflowTimeline) int {
+// indexOfWorkflow finds a workflow or an action by its name and offset, because either can
+// happen more than once during a command. It returns -1 if there is none.
+func indexOfWorkflow(views []workflowView, workflow workflowView) int {
 	return slices.IndexFunc(views, func(view workflowView) bool {
-		return view.timeline.Name == workflow.Name && view.timeline.Offset == workflow.Offset
+		return view.name() == workflow.name() && view.offset() == workflow.offset()
 	})
 }
 
@@ -416,7 +464,7 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	}
 
 	// Nothing to navigate until the output has loaded
-	if t.loading || len(t.workflows) == 0 {
+	if t.loading || len(t.workflows)+len(t.errors) == 0 {
 		return nil
 	}
 
@@ -430,8 +478,12 @@ func (t *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		t.selectWorkflow(t.selectedIndex + 1)
 
 	case key.Matches(msg, t.keyMap.Toggle):
+		if len(t.workflows) == 0 {
+			return nil
+		}
+
 		workflow := &t.workflows[t.selectedIndex]
-		workflow.expanded = !workflow.expanded
+		workflow.expanded = !workflow.expanded && workflow.action == nil
 		t.refresh()
 		t.scrollToSelection()
 
@@ -496,6 +548,10 @@ func (t *Model) refresh() {
 
 			workflow.end = len(lines)
 		}
+
+		for _, message := range t.errors {
+			lines = append(lines, t.wrap(t.styles.Error.Render(message), 0)...)
+		}
 	}
 
 	t.viewport.SetContentLines(lines)
@@ -509,6 +565,8 @@ func (t Model) View() tea.View {
 		return t.renderMessage("Select a container to view its timeline")
 	case t.loading:
 		return t.renderMessage("Loading…")
+	case t.isOrchestratorSelected() && len(t.workflows)+len(t.errors) == 0:
+		return t.renderMessage("Docker did nothing for this command")
 	}
 
 	return tea.NewView(

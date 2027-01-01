@@ -11,6 +11,14 @@ type ContainerSelected struct {
 	Container          *domain.ContainerTimeline
 }
 
+// OrchestratorSelected reports that the selection moved to the orchestrator's entry of the
+// container list.
+type OrchestratorSelected struct {
+	ExecutionEventName string
+	OrchestratorName   string
+	Orchestrator       domain.OrchestratorTimeline
+}
+
 // ContainerDeselected reports that the selection moved to the root entry of the
 // container list, which is not a container.
 type ContainerDeselected struct{}

@@ -49,6 +49,17 @@ func NewProjectControl(
 	}
 }
 
+// OrchestratorName returns the name to show for the orchestrator. It is empty if no
+// orchestrator can be built, because the command itself reports that error.
+func (t *ProjectControl) OrchestratorName() string {
+	orchestrator, err := t.orchestratorFactory.Build()
+	if err != nil {
+		return ""
+	}
+
+	return orchestrator.Name()
+}
+
 func (t *ProjectControl) Start() error {
 	return t.record(func() error {
 		return t.internalStart()
@@ -94,7 +105,10 @@ func (t *ProjectControl) Destroy() error {
 	})
 }
 
+// Clean is not recorded, because it can remove the state directory that holds the records.
 func (t *ProjectControl) Clean(purgeStateDirectory bool) error {
+	defer t.drainEvents()
+
 	if err := t.internalDestroy(); err != nil {
 		return err
 	}
@@ -105,14 +119,16 @@ func (t *ProjectControl) Clean(purgeStateDirectory bool) error {
 // record runs a command as a recorded command. All events are delivered before the
 // command's result is recorded, so that none are lost, including when it fails.
 func (t *ProjectControl) record(command func() error) error {
-	return t.auditor.RecordExecutionEvent(func() error {
-		defer func() {
-			t.soloCtx.Logger.Debug("Waiting for all remaining events to be delivered")
-			t.eventManager.Wait()
-		}()
+	return t.auditor.RecordExecutionEvent(t.OrchestratorName(), func() error {
+		defer t.drainEvents()
 
 		return command()
 	})
+}
+
+func (t *ProjectControl) drainEvents() {
+	t.soloCtx.Logger.Debug("Waiting for all remaining events to be delivered")
+	t.eventManager.Wait()
 }
 
 func (t *ProjectControl) internalStart() error {

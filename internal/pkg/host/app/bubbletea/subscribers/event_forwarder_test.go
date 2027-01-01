@@ -1,4 +1,4 @@
-package workflow_progress
+package subscribers
 
 import (
 	"testing"

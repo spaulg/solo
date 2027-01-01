@@ -7,5 +7,5 @@ import (
 type Auditor interface {
 	events.Subscriber
 
-	RecordExecutionEvent(callback func() error) error
+	RecordExecutionEvent(orchestratorName string, callback func() error) error
 }

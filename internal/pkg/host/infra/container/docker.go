@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/compose-spec/compose-go/v2/types"
 	"google.golang.org/grpc/metadata"
@@ -63,6 +64,11 @@ func NewDockerOrchestrator(
 	}
 }
 
+// Name returns the name to show for the orchestrator.
+func (t *DockerOrchestrator) Name() string {
+	return "Docker"
+}
+
 func (t *DockerOrchestrator) runComposeCommandWithProgress(arguments ...string) error {
 	// nolint:gosec
 	composeCmd := exec.Command(t.dockerCommandPath, append([]string{"compose"}, arguments...)...)
@@ -86,17 +92,30 @@ func (t *DockerOrchestrator) runComposeCommandWithProgress(arguments ...string) 
 		t.eventManager,
 		t.project.Name(),
 		stderr,
+		time.Now,
 	)
 
-	go func(eventStreamReader *progress.ProgressEventPublisher) {
-		eventStreamReader.PublishStreamedProgressEvents()
-	}(eventStreamReader)
+	// Read everything before waiting, because Wait closes the stream
+	eventStreamReader.PublishStreamedProgressEvents()
 
 	if err := composeCmd.Wait(); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// publishFailure publishes the error output of a Docker command that failed.
+func (t *DockerOrchestrator) publishFailure(errorOutput string) {
+	message := strings.TrimSpace(errorOutput)
+	if message == "" {
+		return
+	}
+
+	t.eventManager.Publish(&progress.OrchestratorFailedEvent{
+		OccurredAt: time.Now(),
+		Message:    message,
+	})
 }
 
 func (t *DockerOrchestrator) ComposeUp(serviceNames []string) error {
@@ -196,7 +215,11 @@ func (t *DockerOrchestrator) StartCommand(containerName string, command []string
 		"exec", "-d", containerName,
 	}, command...)...)
 
+	var stderrBuf bytes.Buffer
+	containerCmd.Stderr = &stderrBuf
+
 	if err := containerCmd.Run(); err != nil {
+		t.publishFailure(stderrBuf.String())
 		return err
 	}
 
@@ -243,9 +266,12 @@ func (t *DockerOrchestrator) ServicesStatus(serviceNames []string) (*ServiceStat
 	composeCmd := exec.Command(t.dockerCommandPath, arguments...)
 
 	var stdoutBuf bytes.Buffer
+	var stderrBuf bytes.Buffer
 	composeCmd.Stdout = &stdoutBuf
+	composeCmd.Stderr = &stderrBuf
 
 	if err := composeCmd.Run(); err != nil {
+		t.publishFailure(stderrBuf.String())
 		return nil, err
 	}
 

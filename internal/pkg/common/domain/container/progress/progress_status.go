@@ -6,4 +6,5 @@ const (
 	UnknownProgress ComposeProgressStatus = iota
 	InProgress
 	Complete
+	Failed
 )

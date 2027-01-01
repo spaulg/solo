@@ -32,6 +32,10 @@ func (t Model) renderHeader() string {
 	hint := "enter to view"
 	if t.activeModel.IsActive(t.modelID) {
 		hint = "enter to expand or collapse · esc to return"
+
+		if t.isOrchestratorSelected() {
+			hint = "esc to return"
+		}
 	}
 
 	return lipgloss.NewStyle().MaxWidth(t.width).Render(
@@ -48,13 +52,48 @@ func (t Model) wrap(content string, indent int) []string {
 func (t Model) workflowNameWidth() int {
 	width := 0
 	for _, workflow := range t.workflows {
-		width = max(width, lipgloss.Width(workflow.timeline.Name))
+		width = max(width, lipgloss.Width(workflow.name()))
 	}
 
 	return width
 }
 
+// name returns the name to show for a workflow or an action, which has the form
+// "Creating network default".
+func (t workflowView) name() string {
+	if t.action == nil {
+		return t.timeline.Name
+	}
+
+	return strings.TrimSpace(
+		t.action.Action + " " + strings.ToLower(t.action.ResourceType) + " " + t.action.Resource,
+	)
+}
+
+func (t workflowView) offset() time.Duration {
+	if t.action == nil {
+		return t.timeline.Offset
+	}
+
+	return t.action.Offset
+}
+
 func (t Model) renderHeading(view workflowView, selected bool, nameWidth int) string {
+	name := view.name()
+	padding := strings.Repeat(" ", nameWidth-lipgloss.Width(name))
+	if selected {
+		name = t.styles.Selected.Render(name)
+	}
+
+	if view.action != nil {
+		return fmt.Sprintf(
+			"  %s %s  %s",
+			t.renderActionStatus(view.action.Status),
+			name+padding,
+			t.styles.Muted.Render(fmt.Sprintf("%s · %s", view.action.Status, formatOffset(view.action.Offset))),
+		)
+	}
+
 	workflow := view.timeline
 
 	steps := fmt.Sprintf("%d steps", len(workflow.Steps))
@@ -65,12 +104,6 @@ func (t Model) renderHeading(view workflowView, selected bool, nameWidth int) st
 	marker := "▸"
 	if view.expanded {
 		marker = "▾"
-	}
-
-	name := workflow.Name
-	padding := strings.Repeat(" ", nameWidth-lipgloss.Width(name))
-	if selected {
-		name = t.styles.Selected.Render(name)
 	}
 
 	return fmt.Sprintf(
@@ -94,6 +127,17 @@ func (t Model) renderStatus(status domain.WorkflowStatus) string {
 		return t.styles.Failed.Render("!")
 	case domain.WorkflowSkipped:
 		return t.styles.Muted.Render("–")
+	default:
+		return t.styles.Incomplete.Render("…")
+	}
+}
+
+func (t Model) renderActionStatus(status domain.ActionStatus) string {
+	switch status {
+	case domain.ActionDone:
+		return t.styles.Succeeded.Render("✓")
+	case domain.ActionFailed:
+		return t.styles.Failed.Render("✗")
 	default:
 		return t.styles.Incomplete.Render("…")
 	}

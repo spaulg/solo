@@ -862,3 +862,236 @@ func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ShowsOutputReceivedBef
 	model = t.selectLive(model, "php-1")
 	t.Contains(t.content(model), "output of php-1")
 }
+
+// newAction returns an action on the container that the timeline is of.
+func (t *ContainerTimelineModelTestSuite) newAction(
+	action string,
+	status domain.ActionStatus,
+	offset time.Duration,
+) domain.ActionTimeline {
+	return domain.ActionTimeline{ResourceType: "Container", Action: action, Status: status, Offset: offset}
+}
+
+// receiveAction sends an entry for an action on a container.
+func (t *ContainerTimelineModelTestSuite) receiveAction(
+	model tea.Model,
+	container string,
+	seconds int,
+	kind domain.TimelineEntryKind,
+	action string,
+) tea.Model {
+	return t.receive(model, container, seconds, domain.TimelineEntry{
+		Kind: kind, ResourceType: "Container", Action: action,
+	})
+}
+
+// rows returns the lines shown, with single spaces.
+func (t *ContainerTimelineModelTestSuite) rows(model tea.Model) []string {
+	var rows []string
+	for _, line := range t.shownLines(model) {
+		rows = append(rows, strings.Join(strings.Fields(line), " "))
+	}
+
+	return rows
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_ShowsActionsAmongWorkflows() {
+	workflow := t.newWorkflow("pre_execute_container", domain.WorkflowSucceeded, "a")
+	workflow.Offset = 3 * time.Second
+
+	selected := t.newContainerSelected("php-1", workflow)
+	selected.Container.Actions = []domain.ActionTimeline{
+		t.newAction("Creating", domain.ActionDone, time.Second),
+		t.newAction("Starting", domain.ActionFailed, 2*time.Second),
+		t.newAction("Stopping", domain.ActionInProgress, 4*time.Second),
+	}
+
+	model, cmd := t.newModel(120, 20).Update(selected)
+	t.Require().NotNil(cmd)
+	model, _ = model.Update(cmd())
+
+	t.Equal([]string{
+		"✓ Creating container done · +1.0s",
+		"✗ Starting container failed · +2.0s",
+		"▸ ✓ pre_execute_container succeeded · 1 step · +3.0s",
+		"… Stopping container in progress · +4.0s",
+	}, t.rows(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ActionCannotBeExpanded() {
+	selected := t.newContainerSelected("php-1")
+	selected.Container.Actions = []domain.ActionTimeline{
+		t.newAction("Creating", domain.ActionDone, time.Second),
+		t.newAction("Starting", domain.ActionFailed, 2*time.Second),
+	}
+
+	model, cmd := t.newModel(120, 20).Update(selected)
+	t.Require().NotNil(cmd)
+	model, _ = model.Update(cmd())
+	model = t.press(t.focus(model), tea.KeyDown)
+	content := t.content(model)
+
+	t.Equal(1, model.(Model).selectedIndex)
+	t.Equal(content, t.content(t.press(model, tea.KeyEnter)))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ActionIsUpdated() {
+	model := t.receiveAction(t.newLiveModel(120, 20), "php-1", 1, domain.ActionStartedEntry, "Creating")
+	model = t.selectLive(model, "php-1")
+	t.Equal([]string{"… Creating container in progress · +0.0s"}, t.rows(model))
+
+	model = t.receiveAction(model, "php-1", 2, domain.ActionCompletedEntry, "Creating")
+	model = t.receiveAction(model, "php-1", 3, domain.ActionStartedEntry, "Starting")
+	model = t.receiveAction(model, "php-1", 4, domain.ActionFailedEntry, "")
+
+	t.Equal([]string{
+		"✓ Creating container done · +0.0s",
+		"✗ Starting container failed · +2.0s",
+	}, t.rows(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_KeepsSelectedAction() {
+	model := t.receiveAction(t.newLiveModel(120, 20), "php-1", 0, domain.ActionStartedEntry, "Creating")
+	model = t.receive(model, "php-1", 1, domain.TimelineEntry{Kind: domain.WorkflowStartedEntry, Workflow: "first"})
+	model = t.receiveAction(model, "php-1", 2, domain.ActionStartedEntry, "Stopping")
+	model = t.press(t.focus(t.selectLive(model, "php-1")), tea.KeyDown)
+	t.Equal(1, model.(Model).selectedIndex)
+
+	// The workflow is shown once it has a step, above the selected action
+	model = t.receiveStep(model, "php-1", 3, "first", "a")
+	model = t.receiveAction(model, "php-1", 4, domain.ActionCompletedEntry, "Stopping")
+
+	t.Equal(2, model.(Model).selectedIndex)
+	t.Contains(t.heading(model, "first"), "▾")
+	t.Contains(t.rows(model), "✓ Stopping container done · +2.0s")
+}
+
+const nothingDoneMessage = "Docker did nothing for this command"
+
+func (t *ContainerTimelineModelTestSuite) selectOrchestrator(
+	model tea.Model,
+	orchestrator domain.OrchestratorTimeline,
+) tea.Model {
+	model, cmd := model.Update(messages.OrchestratorSelected{
+		ExecutionEventName: executionEventName,
+		OrchestratorName:   "Docker",
+		Orchestrator:       orchestrator,
+	})
+	t.Nil(cmd)
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) newResourceAction(
+	resourceType string,
+	resource string,
+	action string,
+	status domain.ActionStatus,
+) domain.ActionTimeline {
+	return domain.ActionTimeline{
+		ResourceType: resourceType, Resource: resource, Action: action, Status: status, Offset: time.Second,
+	}
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_ShowsOrchestratorActions() {
+	model := t.selectOrchestrator(t.newModel(120, 20), domain.OrchestratorTimeline{
+		Actions: []domain.ActionTimeline{
+			t.newResourceAction("Image", "php", "Building", domain.ActionDone),
+			t.newResourceAction("Image", "redis:7", "Pulling", domain.ActionFailed),
+			t.newResourceAction("Network", "default", "Creating", domain.ActionInProgress),
+			t.newResourceAction("Volume", "data", "Removing", domain.ActionDone),
+		},
+	})
+
+	t.Contains(t.content(model), "Orchestrator (Docker)  enter to view")
+	t.Equal([]string{
+		"✓ Building image php done · +1.0s",
+		"✗ Pulling image redis:7 failed · +1.0s",
+		"… Creating network default in progress · +1.0s",
+		"✓ Removing volume data done · +1.0s",
+	}, t.rows(model))
+
+	t.Contains(t.content(t.focus(model)), "Orchestrator (Docker)  esc to return")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_ShowsOrchestratorErrorsAfterActions() {
+	model := t.selectOrchestrator(t.newModel(120, 20), domain.OrchestratorTimeline{
+		Actions: []domain.ActionTimeline{t.newResourceAction("Image", "php", "Building", domain.ActionInProgress)},
+		Errors:  []string{"Dockerfile:2\n   2 | RUN exit 3\nfailed to solve"},
+	})
+
+	t.Equal([]string{
+		"  … Building image php  in progress · +1.0s",
+		"Dockerfile:2",
+		"   2 | RUN exit 3",
+		"failed to solve",
+	}, t.shownLines(model))
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ScrollsOrchestratorErrorWithoutActions() {
+	lines := t.numberedLines("error", 100)
+	model := t.focus(t.selectOrchestrator(t.newModel(120, 10), domain.OrchestratorTimeline{
+		Errors: []string{strings.Join(lines, "\n")},
+	}))
+	t.Equal(lines[0], t.shownLines(model)[0])
+
+	// There is nothing to expand
+	model = t.press(model, tea.KeyEnter)
+
+	shown := t.shownLines(t.press(model, tea.KeyEnd))
+	t.Equal(lines[99], shown[len(shown)-1])
+	t.NotEqual(lines[0], t.shownLines(t.press(model, tea.KeyPgDown))[0])
+}
+
+func (t *ContainerTimelineModelTestSuite) TestView_OrchestratorWithNothingToShow() {
+	model := t.selectOrchestrator(t.newModel(120, 20), domain.OrchestratorTimeline{})
+	t.Contains(t.content(model), nothingDoneMessage)
+
+	model, _ = model.Update(messages.ContainerDeselected{})
+	t.NotContains(t.content(model), nothingDoneMessage)
+}
+
+func (t *ContainerTimelineModelTestSuite) TestUpdate_ReplacesOrchestratorWithContainer() {
+	model := t.selectOrchestrator(t.newModel(120, 20), domain.OrchestratorTimeline{Errors: []string{"mock error"}})
+	t.Contains(t.content(model), "mock error")
+
+	model = t.selectContainer(model, "php-1", t.newWorkflow("first", domain.WorkflowSucceeded, "a"))
+
+	t.NotContains(t.content(model), "mock error")
+	t.Contains(t.content(model), "php-1")
+}
+
+func (t *ContainerTimelineModelTestSuite) receiveEntry(model tea.Model, entry domain.TimelineEntry) tea.Model {
+	entry.Time = time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	model, cmd := model.Update(messages.TimelineEntryReceived{Entry: entry})
+	t.Nil(cmd)
+
+	return model
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_ShowsOrchestrator() {
+	model := t.selectOrchestrator(t.newLiveModel(120, 20), domain.OrchestratorTimeline{})
+	t.Contains(t.content(model), nothingDoneMessage)
+
+	model = t.receiveEntry(model, domain.TimelineEntry{
+		Kind: domain.ActionStartedEntry, ResourceType: "Image", Resource: "php", Action: "Building",
+	})
+	model = t.receiveAction(model, "php-1", 0, domain.ActionStartedEntry, "Creating")
+	t.Contains(t.content(model), "Orchestrator (Docker)")
+	t.Equal([]string{"… Building image php in progress · +0.0s"}, t.rows(model))
+
+	model = t.receiveEntry(model, domain.TimelineEntry{Kind: domain.OrchestratorFailedEntry, Error: "failed to solve"})
+	t.Contains(t.content(model), "failed to solve")
+}
+
+func (t *ContainerTimelineModelTestSuite) TestLiveUpdates_OrchestratorStaysShownWithoutWorkflows() {
+	model := t.receiveEntry(t.newLiveModel(120, 20), domain.TimelineEntry{
+		Kind: domain.OrchestratorFailedEntry, Error: "failed to solve",
+	})
+	model = t.selectOrchestrator(model, domain.OrchestratorTimeline{})
+
+	model, _ = model.Update(messages.ExecutionEventEnded{})
+
+	t.Contains(t.content(model), "failed to solve")
+	t.NotContains(t.content(model), "No workflows ran")
+}

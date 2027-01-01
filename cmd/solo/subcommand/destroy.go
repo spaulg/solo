@@ -39,7 +39,7 @@ func NewDestroySubCommand(soloCtx *context.CliContext) *cobra.Command {
 				return err
 			}
 
-			return showProgress(projectControl.Destroy)
+			return showProgress(projectControl.OrchestratorName(), projectControl.Destroy)
 		}),
 	}
 

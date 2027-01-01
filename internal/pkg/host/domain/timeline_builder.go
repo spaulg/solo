@@ -7,8 +7,14 @@ import (
 )
 
 type timelineBuilder struct {
-	startedAt  time.Time
-	containers map[string]*containerRecord
+	startedAt    time.Time
+	containers   map[string]*containerRecord
+	orchestrator orchestratorRecord
+}
+
+type orchestratorRecord struct {
+	actions actionList
+	errors  []string
 }
 
 // containerRecord is everything recorded for a container, including the workflows
@@ -17,7 +23,11 @@ type containerRecord struct {
 	name      string
 	fullName  string
 	workflows []*workflowRecord
+	actions   actionList
 }
+
+// actionList is the actions on one or more resources, in the order in which they began.
+type actionList []ActionTimeline
 
 type workflowRecord struct {
 	name       string
@@ -52,7 +62,7 @@ func findStartTime(entries []TimelineEntry) time.Time {
 	return time.Time{}
 }
 
-// add ignores entries that are not about a workflow, including unknown kinds.
+// add ignores entries that do not affect what is shown, including unknown kinds.
 func (t *timelineBuilder) add(entry TimelineEntry) {
 	offset := entry.Time.Sub(t.startedAt)
 
@@ -68,18 +78,45 @@ func (t *timelineBuilder) add(entry TimelineEntry) {
 
 	case StepCompletedEntry:
 		t.findWorkflow(entry).completeStep(entry, offset)
+
+	case ActionStartedEntry:
+		t.findActions(entry).start(entry, offset)
+
+	case ActionCompletedEntry:
+		t.findActions(entry).end(entry, ActionDone, offset)
+
+	case ActionFailedEntry:
+		t.findActions(entry).end(entry, ActionFailed, offset)
+
+	case OrchestratorFailedEntry:
+		t.orchestrator.errors = append(t.orchestrator.errors, entry.Error)
 	}
+}
+
+func (t *timelineBuilder) findContainer(entry TimelineEntry) *containerRecord {
+	record, ok := t.containers[entry.FullContainerName]
+	if !ok {
+		record = &containerRecord{name: entry.Container, fullName: entry.FullContainerName}
+		t.containers[entry.FullContainerName] = record
+	}
+
+	return record
+}
+
+// findActions returns the actions on the container that an entry is about or, if it is not
+// about a container, those of the orchestrator.
+func (t *timelineBuilder) findActions(entry TimelineEntry) *actionList {
+	if entry.FullContainerName == "" {
+		return &t.orchestrator.actions
+	}
+
+	return &t.findContainer(entry).actions
 }
 
 // findWorkflow returns the occurrence of a workflow that an entry belongs to, adding
 // it if the entry is the first for that occurrence.
 func (t *timelineBuilder) findWorkflow(entry TimelineEntry) *workflowRecord {
-	container, ok := t.containers[entry.FullContainerName]
-	if !ok {
-		container = &containerRecord{name: entry.Container, fullName: entry.FullContainerName}
-		t.containers[entry.FullContainerName] = container
-	}
-
+	container := t.findContainer(entry)
 	workflow := container.latest(entry.Workflow)
 	if workflow == nil || workflow.isRepeatedBy(entry.Kind) {
 		workflow = &workflowRecord{name: entry.Workflow, offset: entry.Time.Sub(t.startedAt)}
@@ -90,10 +127,11 @@ func (t *timelineBuilder) findWorkflow(entry TimelineEntry) *workflowRecord {
 }
 
 func (t *timelineBuilder) build() *Timeline {
-	timeline := &Timeline{}
+	timeline := &Timeline{Orchestrator: t.orchestrator.build()}
 
 	for _, container := range t.containers {
-		if containerTimeline := container.build(); len(containerTimeline.Workflows) > 0 {
+		containerTimeline := container.build()
+		if len(containerTimeline.Workflows) > 0 || len(containerTimeline.Actions) > 0 {
 			timeline.Containers = append(timeline.Containers, containerTimeline)
 		}
 	}
@@ -103,6 +141,19 @@ func (t *timelineBuilder) build() *Timeline {
 	})
 
 	return timeline
+}
+
+func (t *orchestratorRecord) build() OrchestratorTimeline {
+	orchestrator := OrchestratorTimeline{Actions: t.actions, Errors: t.errors}
+
+	switch {
+	case len(t.errors) > 0:
+		orchestrator.Status = ContainerFailed
+	case len(t.actions) > 0:
+		orchestrator.Status = t.actions.status()
+	}
+
+	return orchestrator
 }
 
 func (t *containerRecord) latest(workflowName string) *workflowRecord {
@@ -116,7 +167,7 @@ func (t *containerRecord) latest(workflowName string) *workflowRecord {
 }
 
 func (t *containerRecord) build() ContainerTimeline {
-	container := ContainerTimeline{Name: t.name, FullName: t.fullName}
+	container := ContainerTimeline{Name: t.name, FullName: t.fullName, Actions: t.actions}
 
 	for _, workflow := range t.workflows {
 		if workflow.isShown() {
@@ -124,13 +175,16 @@ func (t *containerRecord) build() ContainerTimeline {
 		}
 	}
 
-	container.Status = containerStatus(container.Workflows)
+	container.Status = containerStatus(container.Workflows, t.actions)
 
 	return container
 }
 
-func containerStatus(workflows []WorkflowTimeline) ContainerStatus {
-	status := ContainerSucceeded
+func containerStatus(workflows []WorkflowTimeline, actions actionList) ContainerStatus {
+	status := actions.status()
+	if status == ContainerFailed {
+		return status
+	}
 
 	for _, workflow := range workflows {
 		switch workflow.Status {
@@ -243,4 +297,67 @@ func (t *workflowRecord) status() WorkflowStatus {
 	default:
 		return WorkflowIncomplete
 	}
+}
+
+// start adds an action, unless it is already in progress.
+func (t *actionList) start(entry TimelineEntry, offset time.Duration) {
+	if latest := t.latest(entry); latest != nil && latest.Status == ActionInProgress {
+		return
+	}
+
+	t.add(entry, ActionInProgress, offset)
+}
+
+// end sets the outcome of the latest matching action. An entry that does not name the
+// action ends the one in progress, and is ignored if there is none.
+func (t *actionList) end(entry TimelineEntry, status ActionStatus, offset time.Duration) {
+	latest := t.latest(entry)
+
+	switch {
+	case latest != nil && latest.Status == ActionInProgress:
+		latest.Status = status
+	case latest == nil && entry.Action != "":
+		t.add(entry, status, offset)
+	}
+}
+
+func (t *actionList) add(entry TimelineEntry, status ActionStatus, offset time.Duration) {
+	*t = append(*t, ActionTimeline{
+		ResourceType: entry.ResourceType,
+		Resource:     entry.Resource,
+		Action:       entry.Action,
+		Status:       status,
+		Offset:       offset,
+	})
+}
+
+// latest returns the latest action that an entry can be about, or nil if there is none.
+func (t *actionList) latest(entry TimelineEntry) *ActionTimeline {
+	for i := range slices.Backward(*t) {
+		action := &(*t)[i]
+		if action.ResourceType != entry.ResourceType || action.Resource != entry.Resource {
+			continue
+		}
+
+		if action.Action == entry.Action || (entry.Action == "" && action.Status == ActionInProgress) {
+			return action
+		}
+	}
+
+	return nil
+}
+
+func (t *actionList) status() ContainerStatus {
+	status := ContainerSucceeded
+
+	for _, action := range *t {
+		switch action.Status {
+		case ActionFailed:
+			return ContainerFailed
+		case ActionInProgress:
+			status = ContainerIncomplete
+		}
+	}
+
+	return status
 }

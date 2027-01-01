@@ -374,3 +374,190 @@ func (t *TimelineTestSuite) TestNewTimeline_IgnoresUnknownKinds() {
 
 	t.Equal(expected, NewTimeline(t.entries))
 }
+
+func (t *TimelineTestSuite) recordAction(offset time.Duration, kind TimelineEntryKind, container string, action string) {
+	entry := t.record(offset, kind, container, "")
+	entry.ResourceType = "Container"
+	entry.Action = action
+}
+
+func (t *TimelineTestSuite) newAction(offset time.Duration, action string, status ActionStatus) ActionTimeline {
+	return ActionTimeline{ResourceType: "Container", Action: action, Status: status, Offset: offset}
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_ActionIsUpdated() {
+	t.recordAction(time.Second, ActionStartedEntry, "php-1", "Creating")
+	t.Equal([]ActionTimeline{t.newAction(time.Second, "Creating", ActionInProgress)}, t.container().Actions)
+
+	// Docker can report the same state more than once
+	t.recordAction(2*time.Second, ActionStartedEntry, "php-1", "Creating")
+	t.Equal([]ActionTimeline{t.newAction(time.Second, "Creating", ActionInProgress)}, t.container().Actions)
+
+	t.recordAction(3*time.Second, ActionCompletedEntry, "php-1", "Creating")
+	t.recordAction(4*time.Second, ActionCompletedEntry, "php-1", "Creating")
+	t.Equal([]ActionTimeline{t.newAction(time.Second, "Creating", ActionDone)}, t.container().Actions)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_ActionFails() {
+	t.recordAction(time.Second, ActionStartedEntry, "php-1", "Creating")
+	t.recordAction(2*time.Second, ActionCompletedEntry, "php-1", "Creating")
+	t.recordAction(3*time.Second, ActionStartedEntry, "php-1", "Starting")
+	t.recordAction(4*time.Second, ActionFailedEntry, "php-1", "")
+
+	t.Equal([]ActionTimeline{
+		t.newAction(time.Second, "Creating", ActionDone),
+		t.newAction(3*time.Second, "Starting", ActionFailed),
+	}, t.container().Actions)
+	t.Equal(ContainerFailed, t.container().Status)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_ActionWithoutStart() {
+	t.recordAction(time.Second, ActionCompletedEntry, "php-1", "Stopping")
+
+	t.Equal([]ActionTimeline{t.newAction(time.Second, "Stopping", ActionDone)}, t.container().Actions)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_RepeatedAction() {
+	t.recordAction(time.Second, ActionStartedEntry, "php-1", "Starting")
+	t.recordAction(2*time.Second, ActionCompletedEntry, "php-1", "Starting")
+	t.recordAction(3*time.Second, ActionStartedEntry, "php-1", "Starting")
+	t.recordAction(4*time.Second, ActionFailedEntry, "php-1", "")
+	t.recordAction(5*time.Second, ActionStartedEntry, "php-1", "Starting")
+
+	t.Equal([]ActionTimeline{
+		t.newAction(time.Second, "Starting", ActionDone),
+		t.newAction(3*time.Second, "Starting", ActionFailed),
+		t.newAction(5*time.Second, "Starting", ActionInProgress),
+	}, t.container().Actions)
+}
+
+// A failed health check is reported after the container has started, without an action.
+func (t *TimelineTestSuite) TestNewTimeline_FailedHealthCheckDoesNotFailContainer() {
+	t.recordAction(time.Second, ActionStartedEntry, "php-1", "Starting")
+	t.recordAction(2*time.Second, ActionCompletedEntry, "php-1", "Starting")
+	t.recordAction(3*time.Second, ActionFailedEntry, "php-1", "")
+
+	t.Equal([]ActionTimeline{t.newAction(time.Second, "Starting", ActionDone)}, t.container().Actions)
+	t.Equal(ContainerSucceeded, t.container().Status)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_ListsContainerWithOnlyActions() {
+	t.recordAction(time.Second, ActionStartedEntry, "redis-1", "Creating")
+	t.recordSkipped(2*time.Second, "redis-1", "pre_execute_container", false)
+
+	t.Equal([]string{"redis-1"}, t.containerNames())
+	t.Empty(t.container().Workflows)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_UnfinishedActionMakesContainerIncomplete() {
+	t.recordWorkflow(time.Second, "php-1", "pre_stop_container", 0)
+	t.recordAction(3*time.Second, ActionStartedEntry, "php-1", "Stopping")
+	t.Equal(ContainerIncomplete, t.container().Status)
+
+	t.recordAction(4*time.Second, ActionCompletedEntry, "php-1", "Stopping")
+	t.Equal(ContainerSucceeded, t.container().Status)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_FailedWorkflowTakesPrecedenceOverUnfinishedAction() {
+	t.recordWorkflow(time.Second, "php-1", "pre_stop_container", 1)
+	t.recordAction(3*time.Second, ActionStartedEntry, "php-1", "Stopping")
+
+	t.Equal(ContainerFailed, t.container().Status)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_FailedActionTakesPrecedenceOverUnfinishedWorkflow() {
+	t.recordAction(time.Second, ActionStartedEntry, "php-1", "Starting")
+	t.recordStepStarted(2*time.Second, "php-1", "pre_execute_container", "a")
+	t.recordAction(3*time.Second, ActionFailedEntry, "php-1", "")
+
+	t.Equal(ContainerFailed, t.container().Status)
+}
+
+func (t *TimelineTestSuite) recordResourceAction(
+	offset time.Duration,
+	kind TimelineEntryKind,
+	resourceType string,
+	resource string,
+	action string,
+) {
+	t.entries = append(t.entries, TimelineEntry{
+		Time:         t.startedAt.Add(offset),
+		Kind:         kind,
+		ResourceType: resourceType,
+		Resource:     resource,
+		Action:       action,
+	})
+}
+
+func (t *TimelineTestSuite) recordOrchestratorFailed(offset time.Duration, message string) {
+	t.entries = append(t.entries, TimelineEntry{
+		Time:  t.startedAt.Add(offset),
+		Kind:  OrchestratorFailedEntry,
+		Error: message,
+	})
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_OrchestratorWithoutEntries() {
+	t.recordWorkflow(time.Second, "php-1", "pre_execute_container", 1)
+
+	t.Equal(OrchestratorTimeline{}, NewTimeline(t.entries).Orchestrator)
+	t.Equal(OrchestratorTimeline{}, NewTimeline(nil).Orchestrator)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_OrchestratorActions() {
+	t.recordResourceAction(time.Second, ActionStartedEntry, "Image", "php", "Building")
+	t.recordResourceAction(2*time.Second, ActionCompletedEntry, "Image", "php", "Building")
+	t.recordResourceAction(3*time.Second, ActionStartedEntry, "Volume", "default", "Creating")
+	t.recordResourceAction(3*time.Second, ActionStartedEntry, "Network", "default", "Creating")
+	t.recordAction(4*time.Second, ActionStartedEntry, "php-1", "Creating")
+
+	timeline := NewTimeline(t.entries)
+	t.Equal(ContainerIncomplete, timeline.Orchestrator.Status)
+
+	t.recordResourceAction(5*time.Second, ActionCompletedEntry, "Volume", "default", "Creating")
+	t.recordResourceAction(5*time.Second, ActionCompletedEntry, "Network", "default", "Creating")
+
+	timeline = NewTimeline(t.entries)
+	t.Equal(OrchestratorTimeline{
+		Status: ContainerSucceeded,
+		Actions: []ActionTimeline{
+			{ResourceType: "Image", Resource: "php", Action: "Building", Status: ActionDone, Offset: time.Second},
+			{ResourceType: "Volume", Resource: "default", Action: "Creating", Status: ActionDone, Offset: 3 * time.Second},
+			{ResourceType: "Network", Resource: "default", Action: "Creating", Status: ActionDone, Offset: 3 * time.Second},
+		},
+	}, timeline.Orchestrator)
+	t.Equal([]string{"php-1"}, t.containerNames())
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_OrchestratorFails() {
+	t.recordResourceAction(time.Second, ActionStartedEntry, "Image", "php", "Building")
+	t.recordOrchestratorFailed(2*time.Second, "failed to solve")
+
+	orchestrator := NewTimeline(t.entries).Orchestrator
+	t.Equal(ContainerFailed, orchestrator.Status)
+	t.Equal([]string{"failed to solve"}, orchestrator.Errors)
+
+	// Docker does not say which image failed to build
+	t.Require().Len(orchestrator.Actions, 1)
+	t.Equal(ActionInProgress, orchestrator.Actions[0].Status)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_OrchestratorFailsWithoutActions() {
+	t.recordOrchestratorFailed(time.Second, "failed to connect")
+
+	t.Equal(
+		OrchestratorTimeline{Status: ContainerFailed, Errors: []string{"failed to connect"}},
+		NewTimeline(t.entries).Orchestrator,
+	)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_FailedPull() {
+	t.recordResourceAction(time.Second, ActionStartedEntry, "Image", "php:1", "Pulling")
+	t.recordResourceAction(time.Second, ActionStartedEntry, "Image", "nginx:1", "Pulling")
+	t.recordResourceAction(2*time.Second, ActionFailedEntry, "Image", "php:1", "")
+
+	actions := NewTimeline(t.entries).Orchestrator.Actions
+	t.Require().Len(actions, 2)
+	t.Equal(ActionFailed, actions[0].Status)
+	t.Equal(ActionInProgress, actions[1].Status)
+}
