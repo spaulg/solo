@@ -7,7 +7,7 @@ paths:
 
 - Method receivers are named `t`, whatever the type. Mocks use `m`.
 - Imports are in three groups: standard library, third party, then `github.com/spaulg/solo`. Format with `goimports -local github.com/spaulg/solo -w <file>`.
-- Package directories use snake_case when they have several words (`event_manager`, `service_definitions`), as do file names. The exception is the `subcommand` directories under `cmd/`, where file names are camelCase (`dumpConfig.go`).
+- Package directories use snake_case when they have several words (`event_manager`, `service_definitions`), as do file names.
 - Prefer one main type per file, with the file named after it.
 - Keep cyclomatic complexity at 15 or below (`gocyclo`). Extract methods rather than suppressing the linter.
 - Suppress a linter only for a specific rule on a specific line: `// nolint:gosec`.
