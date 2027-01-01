@@ -1,7 +1,7 @@
 ---
 name: spec-tasks
 description: Write or revise the ordered task checklist (tasks.md) for the active spec's plan
-argument-hint: [spec id] [what to change]
+argument-hint: "[spec id] [what to change]"
 disable-model-invocation: true
 allowed-tools: Bash(git branch:*), Bash(ls:*), Read, Write, Edit, Grep, Glob
 ---
@@ -77,7 +77,7 @@ Before showing them to me, check that:
 
 ## Hand over
 
-Summarise the order of the tasks, and list any criteria that are only checked manually. Stop for review, and tell me the next step is `/spec-implement`.
+Summarise the order of the tasks, and list any criteria that are only checked manually. Stop for review, and tell me the next step is `/clear`, then `/spec-implement`; the spec documents hold everything it needs.
 
 ## Limits
 

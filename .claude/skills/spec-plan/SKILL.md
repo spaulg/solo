@@ -1,7 +1,7 @@
 ---
 name: spec-plan
 description: Write or revise a technical plan (plan.md) for the active, approved spec
-argument-hint: [spec id] [what to change]
+argument-hint: "[spec id] [what to change]"
 disable-model-invocation: true
 allowed-tools: Bash(git branch:*), Bash(ls:*), Read, Write, Edit, Grep, Glob
 ---
