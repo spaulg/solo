@@ -7,7 +7,6 @@ import (
 type TimelineEntryKind string
 
 const (
-	RunStartedEntry             TimelineEntryKind = "run_started"
 	RunCompletedEntry           TimelineEntryKind = "run_completed"
 	WorkflowStartedEntry        TimelineEntryKind = "workflow_started"
 	WorkflowCompletedEntry      TimelineEntryKind = "workflow_completed"

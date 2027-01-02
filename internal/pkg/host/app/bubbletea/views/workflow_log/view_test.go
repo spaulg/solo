@@ -47,7 +47,7 @@ func (t *ViewTestSuite) SetupTest() {
 
 // recordCommand records a command that ran a workflow in each container.
 func (t *ViewTestSuite) recordCommand(id string, containers ...string) {
-	event := domain.NewExecutionEvent("solo start", []string{})
+	event := domain.NewExecutionEvent(time.Now(), "solo start", []string{})
 	event.MarkComplete(nil)
 	t.Require().NoError(repository.NewJSONFileRepository[*domain.ExecutionEvent]().Save(
 		filepath.Join(t.auditLogsPath, id, "event.json"),

@@ -1,6 +1,8 @@
 package execution_event_overview
 
 import (
+	"time"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -29,17 +31,19 @@ type Model struct {
 	containerTimeline tea.Model
 }
 
-// WithLiveUpdates shows the running command, from the messages about it.
-func WithLiveUpdates() Option {
+// WithLiveUpdates shows the running command, from the messages about it. Times are measured
+// from startedAt.
+func WithLiveUpdates(startedAt time.Time) Option {
 	return func(options *options) {
-		options.containerList = append(options.containerList, container_list.WithLiveUpdates())
-		options.containerTimeline = append(options.containerTimeline, container_timeline.WithLiveUpdates())
+		options.containerList = append(options.containerList, container_list.WithLiveUpdates(startedAt))
+		options.containerTimeline = append(options.containerTimeline, container_timeline.WithLiveUpdates(startedAt))
 	}
 }
 
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
+	executionEventRepository domain.ExecutionEventRepository,
 	timelineRepository domain.TimelineRepository,
 	logReader domain.LogReader,
 	opts ...Option,
@@ -60,6 +64,7 @@ func NewModel(
 		containerList: container_list.NewModel(
 			activeModel,
 			auditLogsPath,
+			executionEventRepository,
 			timelineRepository,
 			subModelOptions.containerList...,
 		),

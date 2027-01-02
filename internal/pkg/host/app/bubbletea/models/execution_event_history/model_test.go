@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -40,7 +41,7 @@ func (t *ExecutionEventHistoryModelTestSuite) saveEvent(id string, event *domain
 }
 
 func (t *ExecutionEventHistoryModelTestSuite) saveCompletedEvent(id string, commandPath string, err error) {
-	event := domain.NewExecutionEvent(commandPath, []string{})
+	event := domain.NewExecutionEvent(time.Now(), commandPath, []string{})
 	event.MarkComplete(err)
 	t.saveEvent(id, event)
 }
@@ -82,7 +83,7 @@ func (t *ExecutionEventHistoryModelTestSuite) rows(model tea.Model) []string {
 }
 
 func (t *ExecutionEventHistoryModelTestSuite) TestView_ShowsStatusOfEachCommand() {
-	t.saveEvent("2026-12-27T09-00-00.1Z", domain.NewExecutionEvent("solo start", []string{}))
+	t.saveEvent("2026-12-27T09-00-00.1Z", domain.NewExecutionEvent(time.Now(), "solo start", []string{}))
 	t.saveCompletedEvent("2026-12-27T10-00-00.1Z", "solo stop", nil)
 	t.saveCompletedEvent("2026-12-27T11-00-00.1Z", "solo rebuild", errors.New("mock command error"))
 

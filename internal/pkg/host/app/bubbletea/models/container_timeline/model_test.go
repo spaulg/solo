@@ -637,7 +637,7 @@ func (t *ContainerTimelineModelTestSuite) TestView_HeaderShowsFocus() {
 }
 
 func (t *ContainerTimelineModelTestSuite) newLiveModel(width int, height int) tea.Model {
-	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates())
+	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates(time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)))
 	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
 
 	return model

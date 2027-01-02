@@ -15,7 +15,7 @@ import (
 // showProgress runs a command while showing its progress. It returns the command's error
 // once the user has closed the display.
 func showProgress(command func() error) error {
-	p := tea.NewProgram(workflow_progress.NewView(command, time.Now))
+	p := tea.NewProgram(workflow_progress.NewView(command, time.Now()))
 
 	// The display starts the command, so it receives every event
 	event_manager.GetEventManagerInstance().Subscribe(workflow_progress.NewEventForwarder(p.Send))

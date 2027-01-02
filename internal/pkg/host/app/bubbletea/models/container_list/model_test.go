@@ -3,6 +3,7 @@ package container_list
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,13 +32,15 @@ func TestContainerListModelTestSuite(t *testing.T) {
 type ContainerListModelTestSuite struct {
 	suite.Suite
 
-	auditLogsPath      string
-	activeModel        *layout.ActiveModel
-	timelineRepository *repository.JSONLinesRepository[domain.TimelineEntry]
+	auditLogsPath            string
+	activeModel              *layout.ActiveModel
+	executionEventRepository *repository.JSONFileRepository[*domain.ExecutionEvent]
+	timelineRepository       *repository.JSONLinesRepository[domain.TimelineEntry]
 }
 
 func (t *ContainerListModelTestSuite) SetupTest() {
 	t.auditLogsPath = t.T().TempDir()
+	t.executionEventRepository = repository.NewJSONFileRepository[*domain.ExecutionEvent]()
 	t.timelineRepository = repository.NewJSONLinesRepository[domain.TimelineEntry]()
 
 	t.activeModel = layout.NewActiveModel()
@@ -77,7 +80,7 @@ func (t *ContainerListModelTestSuite) recordReplicas(count int) {
 }
 
 func (t *ContainerListModelTestSuite) newModel(width int, height int) tea.Model {
-	var model tea.Model = NewModel(t.activeModel, t.auditLogsPath, t.timelineRepository)
+	var model tea.Model = NewModel(t.activeModel, t.auditLogsPath, t.executionEventRepository, t.timelineRepository)
 	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
 
 	return model
@@ -200,7 +203,7 @@ func (t *ContainerListModelTestSuite) TestView_LoadFails() {
 	mockTimelineRepository := &mock_repository.MockTimelineRepository{}
 	mockTimelineRepository.On("Load", mock.Anything).Return(nil, errors.New("mock load error"))
 
-	var model tea.Model = NewModel(t.activeModel, t.auditLogsPath, mockTimelineRepository)
+	var model tea.Model = NewModel(t.activeModel, t.auditLogsPath, t.executionEventRepository, mockTimelineRepository)
 	model, _ = model.Update(messages.ComponentSizeMsg{Width: 40, Height: 10})
 	model, loaded := t.highlight(model, executionEventName)
 	model, cmd := model.Update(loaded)
@@ -210,6 +213,29 @@ func (t *ContainerListModelTestSuite) TestView_LoadFails() {
 
 	_, cmd = t.enter(model)
 	t.Nil(cmd)
+}
+
+func (t *ContainerListModelTestSuite) TestView_LoadExecutionEventFails() {
+	directory := filepath.Join(t.auditLogsPath, executionEventName)
+	t.Require().NoError(os.MkdirAll(directory, 0700))
+	t.Require().NoError(os.WriteFile(filepath.Join(directory, "event.json"), []byte("{"), 0600))
+
+	model := t.newLoadedModel(80, 10)
+
+	t.Contains(t.content(model), "failed to load execution event")
+}
+
+func (t *ContainerListModelTestSuite) TestUpdate_MeasuresTimesFromStartOfCommand() {
+	t.recordReplicas(1)
+	startedAt := time.Date(2026, 12, 27, 8, 59, 57, 0, time.UTC)
+	t.Require().NoError(t.executionEventRepository.Save(
+		filepath.Join(t.auditLogsPath, executionEventName, "event.json"),
+		domain.NewExecutionEvent(startedAt, "solo start", []string{}),
+	))
+
+	model := t.newLoadedModel(40, 10)
+
+	t.Equal(3*time.Second, model.(Model).containers[0].Workflows[0].Offset)
 }
 
 func (t *ContainerListModelTestSuite) TestView_KeepsSelectionVisible() {
@@ -398,7 +424,7 @@ func (t *ContainerListModelTestSuite) TestUpdate_WithoutContainers() {
 }
 
 func (t *ContainerListModelTestSuite) newLiveModel(width int, height int) tea.Model {
-	var model tea.Model = NewModel(t.activeModel, "", nil, WithLiveUpdates())
+	var model tea.Model = NewModel(t.activeModel, "", nil, nil, WithLiveUpdates(time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)))
 	model, _ = model.Update(messages.ComponentSizeMsg{Width: width, Height: height})
 
 	return model

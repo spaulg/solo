@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -15,6 +16,7 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/domain"
 )
 
+const executionEventFile = "event.json"
 const timelineFile = "events.jsonl"
 const rootName = "Containers"
 
@@ -31,13 +33,15 @@ type Model struct {
 	width   int
 	height  int
 
-	auditLogsPath      string
-	timelineRepository domain.TimelineRepository
+	auditLogsPath            string
+	executionEventRepository domain.ExecutionEventRepository
+	timelineRepository       domain.TimelineRepository
 
 	// live is whether the containers are those of the running command. They are then
-	// built from entries, which has every entry received
-	live    bool
-	entries []domain.TimelineEntry
+	// built from startedAt, and entries, which has every entry received
+	live      bool
+	startedAt time.Time
+	entries   []domain.TimelineEntry
 
 	executionEventName string
 	containers         []domain.ContainerTimeline
@@ -87,9 +91,10 @@ func DefaultKeyMap() KeyMap {
 }
 
 // WithLiveUpdates lists the containers of the running command, from the messages about it.
-func WithLiveUpdates() Option {
+func WithLiveUpdates(startedAt time.Time) Option {
 	return func(model *Model) {
 		model.live = true
+		model.startedAt = startedAt
 		model.loaded = true
 		model.entered = true
 		model.activeModel.SetActiveModel(model.modelID)
@@ -99,17 +104,19 @@ func WithLiveUpdates() Option {
 func NewModel(
 	activeModel *layout.ActiveModel,
 	auditLogsPath string,
+	executionEventRepository domain.ExecutionEventRepository,
 	timelineRepository domain.TimelineRepository,
 	opts ...Option,
 ) Model {
 	model := Model{
-		modelID:            "container_list",
-		activeModel:        activeModel,
-		auditLogsPath:      auditLogsPath,
-		timelineRepository: timelineRepository,
-		selectedIndex:      rootIndex,
-		keyMap:             DefaultKeyMap(),
-		styles:             DefaultStyles(),
+		modelID:                  "container_list",
+		activeModel:              activeModel,
+		auditLogsPath:            auditLogsPath,
+		executionEventRepository: executionEventRepository,
+		timelineRepository:       timelineRepository,
+		selectedIndex:            rootIndex,
+		keyMap:                   DefaultKeyMap(),
+		styles:                   DefaultStyles(),
 	}
 
 	for _, opt := range opts {
@@ -173,19 +180,35 @@ func (t *Model) clear() {
 
 func (t Model) load(executionEventName string) tea.Cmd {
 	return func() tea.Msg {
-		entries, err := t.timelineRepository.Load(filepath.Join(t.auditLogsPath, executionEventName, timelineFile))
-		if err != nil {
-			return containersLoaded{
-				executionEventName: executionEventName,
-				err:                fmt.Errorf("failed to load timeline: %w", err),
-			}
-		}
+		containers, err := t.loadContainers(executionEventName)
 
 		return containersLoaded{
 			executionEventName: executionEventName,
-			containers:         domain.NewTimeline(entries).Containers,
+			containers:         containers,
+			err:                err,
 		}
 	}
+}
+
+func (t Model) loadContainers(executionEventName string) ([]domain.ContainerTimeline, error) {
+	directory := filepath.Join(t.auditLogsPath, executionEventName)
+
+	executionEvent, err := t.executionEventRepository.Load(filepath.Join(directory, executionEventFile))
+	if err != nil {
+		return nil, fmt.Errorf("failed to load execution event: %w", err)
+	}
+
+	entries, err := t.timelineRepository.Load(filepath.Join(directory, timelineFile))
+	if err != nil {
+		return nil, fmt.Errorf("failed to load timeline: %w", err)
+	}
+
+	var startedAt time.Time
+	if executionEvent != nil {
+		startedAt = executionEvent.StartedAt
+	}
+
+	return domain.NewTimeline(startedAt, entries).Containers, nil
 }
 
 func (t *Model) handleLoaded(m containersLoaded) tea.Cmd {
@@ -215,7 +238,7 @@ func (t *Model) addEntry(entry domain.TimelineEntry) {
 	}
 
 	t.entries = append(t.entries, entry)
-	t.containers = domain.NewTimeline(t.entries).Containers
+	t.containers = domain.NewTimeline(t.startedAt, t.entries).Containers
 
 	if t.selectedIndex != rootIndex {
 		t.selectedIndex = slices.IndexFunc(t.containers, func(container domain.ContainerTimeline) bool {

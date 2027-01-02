@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +39,7 @@ func TestViewTestSuite(t *testing.T) {
 type ViewTestSuite struct {
 	suite.Suite
 
-	// now is the time given by the clock, and of the start of the command
+	// now is the time at which the command started
 	now       time.Time
 	view      tea.Model
 	forwarder *EventForwarder
@@ -53,7 +52,7 @@ func (t *ViewTestSuite) SetupTest() {
 }
 
 func (t *ViewTestSuite) newView(command func() error) {
-	t.view = NewView(command, func() time.Time { return t.now })
+	t.view = NewView(command, t.now)
 	t.send(tea.WindowSizeMsg{Width: width, Height: height})
 }
 
@@ -79,34 +78,14 @@ func (t *ViewTestSuite) sendTo(model tea.Model, msg tea.Msg) tea.Model {
 	return t.sendTo(model, cmd())
 }
 
-// sequenceOf returns the commands of a message made by tea.Sequence, whose type is private.
-func sequenceOf(msg tea.Msg) ([]tea.Cmd, bool) {
-	value := reflect.ValueOf(msg)
-	commandsType := reflect.TypeFor[[]tea.Cmd]()
-	if !value.IsValid() || value.Kind() != reflect.Slice || !value.CanConvert(commandsType) {
-		return nil, false
-	}
-
-	return value.Convert(commandsType).Interface().([]tea.Cmd), true
-}
-
-// initCommands returns the commands that the view starts with, in order.
-func (t *ViewTestSuite) initCommands() []tea.Cmd {
-	cmd := t.view.Init()
-	t.Require().NotNil(cmd)
-	cmds, ok := sequenceOf(cmd())
-	t.Require().True(ok)
-
-	return cmds
-}
-
 // run runs the command given to the view.
 func (t *ViewTestSuite) run() {
-	for _, cmd := range t.initCommands() {
-		// The command can send messages, so finish it before the view is used
-		msg := cmd()
-		t.send(msg)
-	}
+	cmd := t.view.Init()
+	t.Require().NotNil(cmd)
+
+	// The command can send messages, so finish it before the view is used
+	msg := cmd()
+	t.send(msg)
 }
 
 // pressInterrupt returns the message that Ctrl+C causes.
@@ -115,13 +94,6 @@ func (t *ViewTestSuite) pressInterrupt() tea.Msg {
 	t.Require().NotNil(cmd)
 
 	return cmd()
-}
-
-// start sends the start of the command, from which times are measured.
-func (t *ViewTestSuite) start() {
-	t.send(messages.TimelineEntryReceived{
-		Entry: domain.TimelineEntry{Time: t.now, Kind: domain.RunStartedEntry},
-	})
 }
 
 func (t *ViewTestSuite) content() string {
@@ -249,6 +221,7 @@ func (t *ViewTestSuite) TestView_MatchesRecordedCommand() {
 	var recorded tea.Model = execution_event_overview.NewModel(
 		activeModel,
 		auditLogsPath,
+		repository.NewJSONFileRepository[*domain.ExecutionEvent](),
 		repository.NewJSONLinesRepository[domain.TimelineEntry](),
 		repository.NewAppendFileStore(),
 	)
@@ -256,7 +229,6 @@ func (t *ViewTestSuite) TestView_MatchesRecordedCommand() {
 	recorded = t.sendTo(recorded, messages.ExecutionEventHighlighted{ExecutionEvent: executionEventName})
 	recorded = t.sendTo(recorded, messages.ExecutionEventSelected{ExecutionEvent: executionEventName})
 
-	t.start()
 	t.publish(published...)
 	t.send(messages.ExecutionEventEnded{})
 
@@ -285,7 +257,6 @@ func (t *ViewTestSuite) TestView_FitsWindow() {
 }
 
 func (t *ViewTestSuite) TestView_ShowsBothPhasesInOneTimeline() {
-	t.start()
 	t.publish(t.newWorkflowEvents("php-1", workflowcommon.PreStopContainer, 1, 0)...)
 	t.publish(t.newWorkflowEvents("php-1", workflowcommon.PreExecuteContainer, 12, 0)...)
 
@@ -297,7 +268,6 @@ func (t *ViewTestSuite) TestView_ShowsBothPhasesInOneTimeline() {
 }
 
 func (t *ViewTestSuite) TestView_ShowsStepAsItRuns() {
-	t.start()
 	t.publish(t.newStepStarted("php-1", workflowcommon.PreExecuteContainer, 1, "a"))
 
 	content := t.press(tea.KeyDown)
@@ -329,7 +299,6 @@ func (t *ViewTestSuite) TestUpdate_MovesBetweenRootAndContainer() {
 }
 
 func (t *ViewTestSuite) TestView_WithoutWorkflows() {
-	t.start()
 	// Every container reports every workflow, including those without steps
 	t.publish(&wf.SkippedEvent{BaseWorkflowEvent: t.newBaseEvent("php-1", workflowcommon.PreExecuteContainer, 1)})
 	t.NotContains(t.content(), noWorkflowsMessage)
@@ -364,32 +333,6 @@ func (t *ViewTestSuite) TestInit_RunsCommand() {
 
 	t.Equal(1, calls)
 	t.Contains(t.content(), "✓ php-1")
-}
-
-func (t *ViewTestSuite) TestInit_SendsStartBeforeCommand() {
-	var order []string
-	t.view = NewView(
-		func() error {
-			order = append(order, "command")
-
-			return nil
-		},
-		func() time.Time {
-			order = append(order, "clock")
-
-			return t.now
-		},
-	)
-
-	cmds := t.initCommands()
-	t.Require().Len(cmds, 2)
-	t.Empty(order)
-
-	t.Equal(messages.TimelineEntryReceived{
-		Entry: domain.TimelineEntry{Time: t.now, Kind: domain.RunStartedEntry},
-	}, cmds[0]())
-	t.Equal(messages.ExecutionEventEnded{}, cmds[1]())
-	t.Equal([]string{"clock", "command"}, order)
 }
 
 func (t *ViewTestSuite) assertStaysOpen(err error) {

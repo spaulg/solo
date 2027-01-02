@@ -94,9 +94,9 @@ func (t *StateDirectoryAuditorTestSuite) recordEvent(event events.Event) domain.
 	}))
 
 	entries := t.loadTimeline()
-	t.Require().Len(entries, 3)
+	t.Require().Len(entries, 2)
 
-	return entries[1]
+	return entries[0]
 }
 
 func (t *StateDirectoryAuditorTestSuite) newBaseEvent() wf.BaseWorkflowEvent {
@@ -136,9 +136,13 @@ func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_Succeeds() {
 	}))
 
 	t.Equal([]domain.TimelineEntry{
-		{Time: startedAt, Kind: domain.RunStartedEntry},
 		{Time: completedAt, Kind: domain.RunCompletedEntry, Successful: pointerTo(true)},
 	}, t.loadTimeline())
+
+	event, err := repository.NewJSONFileRepository[*domain.ExecutionEvent]().
+		Load(filepath.Join(t.outputDirectory, "event.json"))
+	t.Require().NoError(err)
+	t.Equal(startedAt, event.StartedAt)
 }
 
 func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_Fails() {
@@ -154,7 +158,6 @@ func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_Fails() {
 
 	t.Equal(callbackErr, err)
 	t.Equal([]domain.TimelineEntry{
-		{Time: startedAt, Kind: domain.RunStartedEntry},
 		{
 			Time:       completedAt,
 			Kind:       domain.RunCompletedEntry,
@@ -277,7 +280,7 @@ func (t *StateDirectoryAuditorTestSuite) TestPublish_StepOutputIsNotInTimeline()
 		return nil
 	}))
 
-	t.Len(t.loadTimeline(), 2)
+	t.Len(t.loadTimeline(), 1)
 
 	output, err := os.ReadFile(filepath.Join(t.outputDirectory, "pre_execute_container", "12345.out"))
 	t.Require().NoError(err)
@@ -308,7 +311,6 @@ func (t *StateDirectoryAuditorTestSuite) TestPublish_EntriesCanBeReadDuringComma
 	}))
 
 	t.Equal([]domain.TimelineEntryKind{
-		domain.RunStartedEntry,
 		domain.WorkflowStartedEntry,
 		domain.StepStartedEntry,
 	}, kinds)
@@ -335,8 +337,8 @@ func (t *StateDirectoryAuditorTestSuite) assertAppendFails(callbackErr error) {
 	})
 
 	t.Equal(callbackErr, err)
-	timelineRepository.AssertNumberOfCalls(t.T(), "Append", 3)
-	logHandler.AssertNumberOfCalls(t.T(), "Handle", 3)
+	timelineRepository.AssertNumberOfCalls(t.T(), "Append", 2)
+	logHandler.AssertNumberOfCalls(t.T(), "Handle", 2)
 }
 
 func (t *StateDirectoryAuditorTestSuite) TestRecordExecutionEvent_AppendFailsForSuccessfulCommand() {
@@ -368,6 +370,6 @@ func (t *StateDirectoryAuditorTestSuite) TestPublish_AfterRecordedCommandWritesN
 	t.Require().NoError(t.auditor.RecordExecutionEvent(func() error { return nil }))
 	t.publishWorkflowEvents()
 
-	t.Len(t.loadTimeline(), 2)
+	t.Len(t.loadTimeline(), 1)
 	t.NoDirExists(filepath.Join(t.outputDirectory, "pre_execute_container"))
 }

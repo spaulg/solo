@@ -10,13 +10,11 @@ import (
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/layout"
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/messages"
 	"github.com/spaulg/solo/internal/pkg/host/app/bubbletea/models/execution_event_overview"
-	"github.com/spaulg/solo/internal/pkg/host/domain"
 )
 
 // View shows the progress of a command while it runs.
 type View struct {
 	command func() error
-	clock   func() time.Time
 
 	// err is the error of the command, set once it has ended
 	ended bool
@@ -28,10 +26,11 @@ type View struct {
 	executionEventOverview tea.Model
 }
 
-func NewView(command func() error, clock func() time.Time) View {
+// NewView returns a view that runs the command when it starts. Times are measured from
+// startedAt.
+func NewView(command func() error, startedAt time.Time) View {
 	return View{
 		command: command,
-		clock:   clock,
 		layoutManager: layout.NewLayoutManager(
 			layout.VerticalLayoutDirection,
 			[]layout.Spec{
@@ -46,28 +45,19 @@ func NewView(command func() error, clock func() time.Time) View {
 			"",
 			nil,
 			nil,
-			execution_event_overview.WithLiveUpdates(),
+			nil,
+			execution_event_overview.WithLiveUpdates(startedAt),
 		),
 	}
 }
 
-// Init runs the command. The start of the command is sent first, because the times of
-// its events are measured from it.
+// Init runs the command.
 func (t View) Init() tea.Cmd {
 	return tea.Batch(
 		t.heading.Init(),
 		t.executionEventOverview.Init(),
-		tea.Sequence(t.sendStart, t.runCommand),
+		t.runCommand,
 	)
-}
-
-func (t View) sendStart() tea.Msg {
-	return messages.TimelineEntryReceived{
-		Entry: domain.TimelineEntry{
-			Time: t.clock(),
-			Kind: domain.RunStartedEntry,
-		},
-	}
 }
 
 func (t View) runCommand() tea.Msg {

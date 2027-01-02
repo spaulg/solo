@@ -1,14 +1,18 @@
 package domain
 
+import "time"
+
 type ExecutionEvent struct {
-	CommandPath string   `json:"command_path"`
-	CommandArgs []string `json:"command_args"`
-	Error       string   `json:"error"`
-	Complete    bool     `json:"complete"`
+	StartedAt   time.Time `json:"started_at"`
+	CommandPath string    `json:"command_path"`
+	CommandArgs []string  `json:"command_args"`
+	Error       string    `json:"error"`
+	Complete    bool      `json:"complete"`
 }
 
-func NewExecutionEvent(commandPath string, commandArgs []string) *ExecutionEvent {
+func NewExecutionEvent(startedAt time.Time, commandPath string, commandArgs []string) *ExecutionEvent {
 	return &ExecutionEvent{
+		StartedAt:   startedAt,
 		CommandPath: commandPath,
 		CommandArgs: commandArgs,
 		Complete:    false,
