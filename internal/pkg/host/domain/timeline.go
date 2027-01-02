@@ -58,9 +58,10 @@ type StepTimeline struct {
 	Duration         time.Duration
 }
 
-// NewTimeline interprets the entries recorded for a command, in recorded order.
-func NewTimeline(entries []TimelineEntry) *Timeline {
-	builder := newTimelineBuilder(entries)
+// NewTimeline interprets the entries recorded for a command, in recorded order. Offsets
+// are measured from startedAt, which is zero if it is not known when the command started.
+func NewTimeline(startedAt time.Time, entries []TimelineEntry) *Timeline {
+	builder := newTimelineBuilder(startedAt, entries)
 	for _, entry := range entries {
 		builder.add(entry)
 	}

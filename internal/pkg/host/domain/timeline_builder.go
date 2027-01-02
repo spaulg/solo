@@ -29,22 +29,20 @@ type workflowRecord struct {
 	hasSteps   bool              // Set only if it was skipped
 }
 
-func newTimelineBuilder(entries []TimelineEntry) *timelineBuilder {
+func newTimelineBuilder(startedAt time.Time, entries []TimelineEntry) *timelineBuilder {
+	if startedAt.IsZero() {
+		startedAt = findStartTime(entries)
+	}
+
 	return &timelineBuilder{
-		startedAt:  findStartTime(entries),
+		startedAt:  startedAt,
 		containers: make(map[string]*containerRecord),
 	}
 }
 
-// findStartTime falls back to the first entry, in case the start of the command could
-// not be recorded.
+// findStartTime is for commands recorded before the start time was saved with the command.
+// The first entry of those was written as the command started.
 func findStartTime(entries []TimelineEntry) time.Time {
-	for _, entry := range entries {
-		if entry.Kind == RunStartedEntry {
-			return entry.Time
-		}
-	}
-
 	if len(entries) > 0 {
 		return entries[0].Time
 	}

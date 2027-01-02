@@ -61,7 +61,7 @@ func NewAuditor(
 func (t *StateDirectoryAuditor) RecordExecutionEvent(callback func() error) error {
 	eventFile := path.Join(t.outputDirectory, executionEventFile)
 
-	workflowEvent := domain.NewExecutionEvent(t.soloCtx.CommandPath, t.soloCtx.CommandArgs)
+	workflowEvent := domain.NewExecutionEvent(t.clock(), t.soloCtx.CommandPath, t.soloCtx.CommandArgs)
 	if err := t.executionEventRepository.Save(eventFile, workflowEvent); err != nil {
 		return fmt.Errorf("failed to record workflow event start: %w", err)
 	}
@@ -85,10 +85,6 @@ func (t *StateDirectoryAuditor) startRecording() {
 	defer t.mu.Unlock()
 
 	t.recording = true
-	t.appendTimelineEntry(domain.TimelineEntry{
-		Time: t.clock(),
-		Kind: domain.RunStartedEntry,
-	})
 }
 
 func (t *StateDirectoryAuditor) stopRecording(res error) {

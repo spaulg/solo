@@ -52,6 +52,7 @@ func NewView(soloCtx *context.CliContext) (tea.Model, error) {
 		executionEventOverview: execution_event_overview.NewModel(
 			activeModel,
 			auditLogsPath,
+			executionEventRepository,
 			timelineRepository,
 			logReader,
 		),

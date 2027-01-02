@@ -20,7 +20,7 @@ type TimelineTestSuite struct {
 
 func (t *TimelineTestSuite) SetupTest() {
 	t.startedAt = time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	t.entries = []TimelineEntry{{Time: t.startedAt, Kind: RunStartedEntry}}
+	t.entries = nil
 }
 
 // record adds an entry for a container, at a time since the start of the command.
@@ -77,7 +77,7 @@ func (t *TimelineTestSuite) recordWorkflow(offset time.Duration, container strin
 
 func (t *TimelineTestSuite) containerNames() []string {
 	names := make([]string, 0)
-	for _, container := range NewTimeline(t.entries).Containers {
+	for _, container := range NewTimeline(t.startedAt, t.entries).Containers {
 		names = append(names, container.Name)
 	}
 
@@ -86,7 +86,7 @@ func (t *TimelineTestSuite) containerNames() []string {
 
 // container returns the only container in the timeline.
 func (t *TimelineTestSuite) container() ContainerTimeline {
-	timeline := NewTimeline(t.entries)
+	timeline := NewTimeline(t.startedAt, t.entries)
 	t.Require().Len(timeline.Containers, 1)
 
 	return timeline.Containers[0]
@@ -110,7 +110,28 @@ func (t *TimelineTestSuite) workflowNames() []string {
 }
 
 func (t *TimelineTestSuite) TestNewTimeline_WithoutEntries() {
-	t.Empty(NewTimeline(nil).Containers)
+	t.Empty(NewTimeline(t.startedAt, nil).Containers)
+}
+
+// offsetWithoutStartTime returns the offset of the only workflow when the start time is not known.
+func (t *TimelineTestSuite) offsetWithoutStartTime() time.Duration {
+	timeline := NewTimeline(time.Time{}, t.entries)
+	t.Require().Len(timeline.Containers, 1)
+	t.Require().Len(timeline.Containers[0].Workflows, 1)
+
+	return timeline.Containers[0].Workflows[0].Offset
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_MeasuresFromStartTime() {
+	t.recordWorkflow(3*time.Second, "php-1", "pre_execute_container", 0)
+
+	t.Equal(3*time.Second, t.workflow().Offset)
+}
+
+func (t *TimelineTestSuite) TestNewTimeline_WithoutStartTimeOrEntryUsesFirstEntry() {
+	t.recordWorkflow(3*time.Second, "php-1", "pre_execute_container", 0)
+
+	t.Zero(t.offsetWithoutStartTime())
 }
 
 func (t *TimelineTestSuite) TestNewTimeline_ListsEachReplica() {
@@ -120,7 +141,7 @@ func (t *TimelineTestSuite) TestNewTimeline_ListsEachReplica() {
 	t.recordWorkflow(time.Second, "php-1", "pre_execute_container", 0)
 
 	t.Require().Equal([]string{"nginx-1", "php-1", "php-2", "php-3"}, t.containerNames())
-	t.Equal("test_project-nginx-1", NewTimeline(t.entries).Containers[0].FullName)
+	t.Equal("test_project-nginx-1", NewTimeline(t.startedAt, t.entries).Containers[0].FullName)
 }
 
 func (t *TimelineTestSuite) TestNewTimeline_LeavesOutContainerWithoutShownWorkflows() {
@@ -367,10 +388,10 @@ func (t *TimelineTestSuite) TestNewTimeline_SkippedInRestartedContainer() {
 
 func (t *TimelineTestSuite) TestNewTimeline_IgnoresUnknownKinds() {
 	t.recordWorkflow(time.Second, "php-1", "pre_execute_container", 0)
-	expected := NewTimeline(t.entries)
+	expected := NewTimeline(t.startedAt, t.entries)
 
 	t.record(3*time.Second, "mock_unknown_kind", "php-1", "pre_execute_container")
 	t.record(3*time.Second, "mock_unknown_kind", "redis-1", "pre_execute_container")
 
-	t.Equal(expected, NewTimeline(t.entries))
+	t.Equal(expected, NewTimeline(t.startedAt, t.entries))
 }

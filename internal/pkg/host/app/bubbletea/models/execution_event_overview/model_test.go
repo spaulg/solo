@@ -36,7 +36,7 @@ func (t *ExecutionEventOverviewModelTestSuite) SetupTest() {
 
 	// A command that found every service already running
 	timelineRepository := repository.NewJSONLinesRepository[domain.TimelineEntry]()
-	for _, kind := range []domain.TimelineEntryKind{domain.RunStartedEntry, domain.RunCompletedEntry} {
+	for _, kind := range []domain.TimelineEntryKind{domain.RunCompletedEntry} {
 		t.Require().NoError(timelineRepository.Append(
 			filepath.Join(t.auditLogsPath, executionEventName, "events.jsonl"),
 			domain.TimelineEntry{Time: time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC), Kind: kind},
@@ -66,6 +66,7 @@ func (t *ExecutionEventOverviewModelTestSuite) TestView_WithoutWorkflows() {
 	var model tea.Model = NewModel(
 		t.activeModel,
 		t.auditLogsPath,
+		repository.NewJSONFileRepository[*domain.ExecutionEvent](),
 		repository.NewJSONLinesRepository[domain.TimelineEntry](),
 		repository.NewAppendFileStore(),
 	)

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/viewport"
@@ -34,11 +35,12 @@ type Model struct {
 	logReader     domain.LogReader
 
 	// live is whether the timeline is that of the running command. It is then built from
-	// entries and received, which have every entry and the output of every step, by step
-	// ID, for all containers
-	live     bool
-	entries  []domain.TimelineEntry
-	received map[string][]byte
+	// startedAt, and entries and received, which have every entry and the output of every
+	// step, by step ID, for all containers
+	live      bool
+	startedAt time.Time
+	entries   []domain.TimelineEntry
+	received  map[string][]byte
 
 	// selection is nil until a container is selected
 	selection     *selection
@@ -99,9 +101,10 @@ func DefaultKeyMap() KeyMap {
 }
 
 // WithLiveUpdates shows the timeline of the running command, from the messages about it.
-func WithLiveUpdates() Option {
+func WithLiveUpdates(startedAt time.Time) Option {
 	return func(model *Model) {
 		model.live = true
+		model.startedAt = startedAt
 		model.received = make(map[string][]byte)
 	}
 }
@@ -188,7 +191,7 @@ func (t *Model) updateLive(msg tea.Msg) {
 		t.addOutput(m)
 
 	case messages.ExecutionEventEnded:
-		t.noWorkflows = len(domain.NewTimeline(t.entries).Containers) == 0
+		t.noWorkflows = len(domain.NewTimeline(t.startedAt, t.entries).Containers) == 0
 	}
 }
 
@@ -279,7 +282,7 @@ func (t *Model) updateWorkflows() {
 	previousIndex := t.selectedIndex
 	t.workflows = nil
 
-	for _, container := range domain.NewTimeline(t.entries).Containers {
+	for _, container := range domain.NewTimeline(t.startedAt, t.entries).Containers {
 		if !t.isSelected(container.FullName) {
 			continue
 		}
